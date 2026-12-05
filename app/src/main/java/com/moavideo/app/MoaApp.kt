@@ -22,6 +22,8 @@ class MoaApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        DownloadService.createChannels(this)
+        HistoryStore.init(this)
         Engine.start(this)
     }
 }

@@ -5,16 +5,22 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -23,6 +29,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -31,10 +40,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.SignalCellularAlt
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -45,6 +59,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -52,6 +69,11 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,11 +83,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
@@ -81,116 +107,196 @@ private val Brand = Color(0xFFE8505B)
 
 @Composable
 private fun MoaTheme(content: @Composable () -> Unit) {
-    val dark = androidx.compose.foundation.isSystemInDarkTheme()
-    val scheme = if (dark) darkColorScheme(primary = Brand) else lightColorScheme(primary = Brand)
+    val scheme = if (isSystemInDarkTheme()) darkColorScheme(primary = Brand) else lightColorScheme(primary = Brand)
     MaterialTheme(colorScheme = scheme, content = content)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MainScreen(vm: MainViewModel) {
+    val history by vm.history.collectAsStateWithLifecycle()
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+
+    Scaffold(topBar = { TopAppBar(title = { Text("MoaVideo", fontWeight = FontWeight.Bold) }) }) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize()) {
+            TabRow(selectedTabIndex = tab) {
+                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("다운로드") })
+                Tab(
+                    selected = tab == 1,
+                    onClick = { tab = 1 },
+                    text = { Text(if (history.isEmpty()) "보관함" else "보관함 ${history.size}") },
+                )
+            }
+            when (tab) {
+                0 -> DownloadTab(vm, onShowLibrary = { tab = 1 })
+                else -> LibraryTab(history, onRemove = vm::removeFromHistory)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadTab(vm: MainViewModel, onShowLibrary: () -> Unit) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val engine by vm.engine.collectAsStateWithLifecycle()
+    val download by vm.download.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var askMobileData by remember { mutableStateOf(false) }
 
-    val needsLegacyPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
-    val permissionLauncher = rememberLauncherForActivityResult(
+    // Last gate before starting: warn when on cellular data.
+    fun startAfterNetworkCheck() {
+        if (Network.isOnMobileData(context)) askMobileData = true else vm.startDownload()
+    }
+
+    // Notifications are optional: the download runs either way, it just can't show progress.
+    val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { granted -> if (granted) vm.startDownload() else vm.onPermissionDenied() }
+    ) { startAfterNetworkCheck() }
 
-    fun onDownloadClick() {
-        if (needsLegacyPermission && ContextCompat.checkSelfPermission(
-                context, Manifest.permission.WRITE_EXTERNAL_STORAGE,
-            ) != PackageManager.PERMISSION_GRANTED
+    fun requestNotificationsThenStart() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
         ) {
-            permissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            vm.startDownload()
+            startAfterNetworkCheck()
         }
     }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("MoaVideo", fontWeight = FontWeight.Bold) }) }) { pad ->
-        Column(
-            Modifier
-                .padding(pad)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+    val storageLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> if (granted) requestNotificationsThenStart() else vm.onPermissionDenied() }
+
+    fun onDownloadClick() {
+        if (!vm.validateForDownload()) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            PackageManager.PERMISSION_GRANTED
         ) {
-            EngineBanner(engine)
+            storageLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            requestNotificationsThenStart()
+        }
+    }
 
-            val running = ui.download is DownloadState.Running
-            OutlinedTextField(
-                value = ui.url,
-                onValueChange = vm::onUrlChange,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("유튜브 주소") },
-                placeholder = { Text("https://youtu.be/…") },
-                singleLine = true,
-                enabled = !running,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { vm.fetchInfo() }),
-                trailingIcon = {
-                    IconButton(enabled = !running, onClick = {
-                        readClipboard(context)?.let { vm.onUrlChange(it); vm.fetchInfo() }
-                    }) { Icon(Icons.Filled.ContentPaste, contentDescription = "붙여넣기") }
-                },
-                isError = ui.infoError != null,
-                supportingText = ui.infoError?.let { { Text(it) } },
-            )
+    if (askMobileData) {
+        MobileDataDialog(
+            onUseWifi = {
+                askMobileData = false
+                runCatching { context.startActivity(Network.wifiSettingsIntent()) }
+            },
+            onProceed = {
+                askMobileData = false
+                vm.startDownload()
+            },
+            onDismiss = { askMobileData = false },
+        )
+    }
 
-            val ready = engine is EngineState.Ready
-            OutlinedButton(
-                onClick = vm::fetchInfo,
-                enabled = ready && !running && !ui.loadingInfo && ui.url.isNotBlank(),
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (ui.loadingInfo) "불러오는 중…" else "영상 정보 가져오기") }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        EngineBanner(engine)
 
-            if (ui.loadingInfo) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                    CircularProgressIndicator(Modifier.size(32.dp))
-                }
+        val running = download is DownloadState.Running
+        val ready = engine is EngineState.Ready
+        OutlinedTextField(
+            value = ui.url,
+            onValueChange = vm::onUrlChange,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("유튜브 주소") },
+            placeholder = { Text("https://youtu.be/…") },
+            singleLine = true,
+            enabled = !running,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { vm.fetchInfo() }),
+            trailingIcon = {
+                IconButton(enabled = !running, onClick = {
+                    readClipboard(context)?.let { vm.onUrlChange(it); vm.fetchInfo() }
+                }) { Icon(Icons.Filled.ContentPaste, contentDescription = "붙여넣기") }
+            },
+            isError = ui.infoError != null,
+            supportingText = ui.infoError?.let { { Text(it) } },
+        )
+
+        OutlinedButton(
+            onClick = vm::fetchInfo,
+            enabled = ready && !running && !ui.loadingInfo && ui.url.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(if (ui.loadingInfo) "불러오는 중…" else "영상 정보 가져오기") }
+
+        if (ui.loadingInfo) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                CircularProgressIndicator(Modifier.size(32.dp))
             }
-            ui.info?.let { VideoCard(it) }
+        }
+        ui.info?.let { VideoCard(it) }
 
-            Text("화질", style = MaterialTheme.typography.titleSmall)
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                Quality.entries.forEachIndexed { i, q ->
-                    SegmentedButton(
-                        selected = ui.quality == q,
-                        onClick = { vm.onQualityChange(q) },
-                        enabled = !running,
-                        shape = SegmentedButtonDefaults.itemShape(i, Quality.entries.size),
-                    ) { Text(q.label) }
-                }
+        Text("화질", style = MaterialTheme.typography.titleSmall)
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            Quality.entries.forEachIndexed { i, q ->
+                SegmentedButton(
+                    selected = ui.quality == q,
+                    onClick = { vm.onQualityChange(q) },
+                    enabled = !running,
+                    shape = SegmentedButtonDefaults.itemShape(i, Quality.entries.size),
+                ) { Text(q.label) }
             }
-            val max = ui.info?.maxHeight
-            if (max != null && max < ui.quality.height) {
-                Text(
-                    "이 영상은 최대 ${max}p까지 제공되어 ${max}p로 받습니다.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            DownloadSection(
-                state = ui.download,
-                canStart = ready && ui.url.isNotBlank(),
-                onStart = ::onDownloadClick,
-                onCancel = vm::cancelDownload,
-                onDismiss = vm::dismissResult,
-                onOpen = { uri -> openVideo(context, uri) },
-            )
-
-            Spacer(Modifier.height(8.dp))
+        }
+        val max = ui.info?.maxHeight
+        if (max != null && max < ui.quality.height) {
             Text(
-                "본인이 권리를 가졌거나 다운로드가 허용된 영상만 받아 주세요.",
+                "이 영상은 최대 ${max}p까지 제공되어 ${max}p로 받습니다.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+
+        DownloadSection(
+            state = download,
+            canStart = ready && ui.url.isNotBlank(),
+            onStart = ::onDownloadClick,
+            onCancel = vm::cancelDownload,
+            onDismiss = vm::dismissResult,
+            onOpen = { uri -> openVideo(context, uri) },
+            onShowLibrary = onShowLibrary,
+        )
+
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "본인이 권리를 가졌거나 다운로드가 허용된 영상만 받아 주세요.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
+}
+
+@Composable
+private fun MobileDataDialog(onUseWifi: () -> Unit, onProceed: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Filled.SignalCellularAlt, contentDescription = null) },
+        title = { Text("모바일 데이터 사용 중") },
+        text = {
+            Text(
+                "지금 Wi-Fi가 아닌 모바일 네트워크에 연결되어 있어요. " +
+                    "1080p 영상은 10분에 수백 MB가 될 수 있어 데이터 요금이 나올 수 있습니다.\n\n" +
+                    "Wi-Fi에 연결한 뒤 다시 다운로드를 눌러 주세요.",
+            )
+        },
+        confirmButton = { Button(onClick = onUseWifi) { Text("Wi-Fi 연결하기") } },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onDismiss) { Text("취소") }
+                TextButton(onClick = onProceed) { Text("그래도 받기") }
+            }
+        },
+    )
 }
 
 @Composable
@@ -249,7 +355,8 @@ private fun DownloadSection(
     onStart: () -> Unit,
     onCancel: () -> Unit,
     onDismiss: () -> Unit,
-    onOpen: (android.net.Uri) -> Unit,
+    onOpen: (Uri) -> Unit,
+    onShowLibrary: () -> Unit,
 ) {
     when (state) {
         DownloadState.Idle -> Button(onClick = onStart, enabled = canStart, modifier = Modifier.fillMaxWidth().height(52.dp)) {
@@ -258,20 +365,38 @@ private fun DownloadSection(
             Text("다운로드")
         }
         is DownloadState.Running -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            state.title?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             LinearProgressIndicator(
                 progress = { (state.percent / 100f).coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth(),
             )
-            val eta = if (state.etaSec > 0) " · 남은 시간 ${formatDuration(state.etaSec.toInt())}" else ""
-            Text("${state.phase} ${state.percent.toInt()}%$eta", style = MaterialTheme.typography.bodyMedium)
+            val detail = listOfNotNull(
+                "${state.percent.toInt()}%",
+                state.speed,
+                state.etaSec.takeIf { it > 0 }?.let { "${formatDuration(it.toInt())} 남음" },
+            ).joinToString(" · ")
+            Text("${state.phase} $detail", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "홈 화면으로 나가도 알림창에서 진행 상황을 볼 수 있어요.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text("취소") }
         }
         is DownloadState.Done -> Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("저장 완료", style = MaterialTheme.typography.titleMedium)
-                Text("${state.fileHint} 폴더에 저장했어요.", style = MaterialTheme.typography.bodyMedium)
+                Text(state.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    "Movies/MoaVideo 폴더에 저장했어요.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { onOpen(state.uri) }) { Text("재생") }
+                    OutlinedButton(onClick = { onDismiss(); onShowLibrary() }) { Text("보관함") }
                     TextButton(onClick = onDismiss) { Text("확인") }
                 }
             }
@@ -281,7 +406,7 @@ private fun DownloadSection(
                 Text("다운로드 실패", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
                 Text(state.message, style = MaterialTheme.typography.bodyMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onStart, enabled = canStart) { Text("다시 시도") }
+                    Button(onClick = { onDismiss(); onStart() }, enabled = canStart) { Text("다시 시도") }
                     TextButton(onClick = onDismiss) { Text("닫기") }
                 }
             }
@@ -289,11 +414,87 @@ private fun DownloadSection(
     }
 }
 
-private fun formatDuration(sec: Int): String {
-    val h = sec / 3600
-    val m = (sec % 3600) / 60
-    val s = sec % 60
-    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+@Composable
+private fun LibraryTab(items: List<HistoryItem>, onRemove: (String) -> Unit) {
+    val context = LocalContext.current
+    var pendingRemove by remember { mutableStateOf<HistoryItem?>(null) }
+
+    pendingRemove?.let { item ->
+        AlertDialog(
+            onDismissRequest = { pendingRemove = null },
+            title = { Text("목록에서 지울까요?") },
+            text = { Text("보관함 목록에서만 지워지고, 휴대폰에 저장된 영상 파일은 그대로 남아 있어요.") },
+            confirmButton = {
+                TextButton(onClick = { onRemove(item.id); pendingRemove = null }) { Text("지우기") }
+            },
+            dismissButton = { TextButton(onClick = { pendingRemove = null }) { Text("취소") } },
+        )
+    }
+
+    if (items.isEmpty()) {
+        Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(
+                    Icons.Outlined.VideoLibrary,
+                    contentDescription = null,
+                    modifier = Modifier.size(48.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "아직 받은 영상이 없어요.\n다운로드한 영상이 여기에 모여요.",
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        return
+    }
+
+    val dateFormat = remember { SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.KOREA) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
+        items(items, key = { it.id }) { item ->
+            HistoryRow(
+                item = item,
+                date = dateFormat.format(Date(item.savedAt)),
+                onClick = { openVideo(context, Uri.parse(item.uri)) },
+                onRemove = { pendingRemove = item },
+            )
+            HorizontalDivider(Modifier.padding(start = 156.dp))
+        }
+    }
+}
+
+@Composable
+private fun HistoryRow(item: HistoryItem, date: String, onClick: () -> Unit, onRemove: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.width(128.dp).aspectRatio(16f / 9f),
+        ) {
+            if (item.thumbnail != null) {
+                AsyncImage(model = item.thumbnail, contentDescription = null, contentScale = ContentScale.Crop)
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(item.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOf(item.quality, date).filter { it.isNotBlank() }.joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        IconButton(onClick = onRemove) {
+            Icon(Icons.Outlined.Delete, contentDescription = "목록에서 지우기", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 private fun readClipboard(context: Context): String? {
@@ -301,10 +502,12 @@ private fun readClipboard(context: Context): String? {
     return cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
 }
 
-private fun openVideo(context: Context, uri: android.net.Uri) {
+private fun openVideo(context: Context, uri: Uri) {
     val intent = Intent(Intent.ACTION_VIEW).apply {
         setDataAndType(uri, "video/*")
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    runCatching { context.startActivity(intent) }
+    runCatching { context.startActivity(intent) }.onFailure {
+        Toast.makeText(context, "영상을 열 수 없어요. 파일이 지워졌을 수 있어요.", Toast.LENGTH_SHORT).show()
+    }
 }
