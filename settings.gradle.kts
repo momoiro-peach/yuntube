@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "MoaVideo"
+rootProject.name = "YunTube"
 include(":app")

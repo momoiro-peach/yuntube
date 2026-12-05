@@ -1,28 +1,32 @@
-# MoaVideo — spec (MVP)
+# YunTube v0.3.0 spec (autopilot round 3)
 
-## Goal
-Android app: paste a YouTube URL, pick 720p or 1080p, download an MP4 to the phone.
+## Requests
+1. Wi-Fi resume UX: download can wait for Wi-Fi and resume when Wi-Fi connects.
+2. YouTube Music URL → MP3 audio download.
+3. One UI (Samsung) look & feel; avoid unnecessary/annoying UI.
+4. Rename app to YunTube, package com.yuntube.app.
+5. Commit, push, build on GitHub Actions, release.
 
-## Scope (MVP)
-- One screen (Jetpack Compose, Material 3).
-- URL field + paste button, "정보 가져오기" shows title / thumbnail / duration.
-- Quality toggle: 720p / 1080p (falls back to the best available at or below that height).
-- Download with progress %, ETA, cancel.
-- Output: MP4 (video+audio merged with bundled ffmpeg) saved to `Movies/MoaVideo` (MediaStore on Android 10+, direct file + legacy permission on 8–9).
-- yt-dlp self-update on app start (YouTube breaks old yt-dlp builds often).
-
-## Tech
-- Kotlin 2.0, AGP 8.7, compileSdk/targetSdk 35, minSdk 26.
-- `io.github.junkfood02.youtubedl-android:library` + `:ffmpeg` 0.18.1 (yt-dlp + Python + ffmpeg bundled).
-- ABI splits (arm64-v8a, armeabi-v7a, x86_64) + universal APK.
-- Release signing from a keystore held in GitHub Actions secrets.
-
-## Distribution
-- GitHub Actions: build on push; on tag `v*` publish a GitHub Release with the APKs.
-
-## Out of scope (discuss later)
-Share-sheet intake from the YouTube app, background/foreground-service downloads, playlists, audio-only (MP3), subtitles, download history, more resolutions, dark theme tweaks.
+## Design
+- Network: download starts with `allowMetered` (false unless user chose "지금 받기" on mobile data).
+  Service watches the default network; if the connection is lost or becomes metered while
+  `allowMetered` is false, it stops yt-dlp (partial files kept in cacheDir/dl/<id>) and waits
+  (Wait.WIFI / Wait.NETWORK). When usable again it re-runs yt-dlp, which resumes `.part` files.
+  Waiting notification has "모바일 데이터로 받기" + "취소". Max 10 automatic resumes.
+- Mobile-data dialog: 취소 | 지금 받기 | Wi-Fi에서 받기 (queues until Wi-Fi).
+- MP3: Quality.MP3 (-x --audio-format mp3 --audio-quality 0 --embed-metadata), saved to
+  Music/YunTube via MediaStore.Audio. music.youtube.com links auto-select MP3; selector
+  720p | 1080p | MP3 available for every link.
+- One UI: big centered collapsing title, rounded 26dp cards on light-grey / black background,
+  pill segmented control, bottom tab bar, primary action at the bottom, bottom-anchored dialogs.
+  Video info loads automatically (no separate "get info" button).
+- Rename: applicationId/namespace com.yuntube.app, folders Movies/YunTube, Music/YunTube,
+  APK names YunTube-<ver>-<abi>.apk.
 
 ## Assumptions
-- Personal-use tool distributed via GitHub Releases, not Play Store (Play policy forbids YouTube downloaders). Reversible.
-- Download runs while the app is alive (no foreground service yet). Reversible.
+- Package change makes YunTube a new app: MoaVideo stays installed separately and its saved
+  list does not carry over (files stay in Movies/MoaVideo). Reversible only by renaming back.
+- GitHub repository name (moavideo) and signing secret names (MOA_*) are kept.
+- Album art is not embedded in MP3 (avoids a post-processing failure point); metadata is.
+- Android 15 caps dataSync foreground services at 6h/day, so very long Wi-Fi waits can time out;
+  the app then shows an error asking to retry.

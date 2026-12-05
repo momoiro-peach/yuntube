@@ -10,15 +10,15 @@ val keystorePath: String? = System.getenv("MOA_KEYSTORE_PATH")
 val hasReleaseKey = !keystorePath.isNullOrBlank() && file(keystorePath).exists()
 
 android {
-    namespace = "com.moavideo.app"
+    namespace = "com.yuntube.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.moavideo.app"
+        applicationId = "com.yuntube.app"
         minSdk = 26
         targetSdk = 35
         versionCode = (System.getenv("MOA_VERSION_CODE") ?: "1").toInt()
-        versionName = System.getenv("MOA_VERSION_NAME") ?: "0.1.0"
+        versionName = System.getenv("MOA_VERSION_NAME") ?: "0.3.0"
     }
 
     signingConfigs {

@@ -1,4 +1,4 @@
-package com.moavideo.app
+package com.yuntube.app
 
 import android.app.Application
 import android.util.Log
@@ -18,7 +18,7 @@ sealed interface EngineState {
     data class Failed(val message: String) : EngineState
 }
 
-class MoaApp : Application() {
+class YunTubeApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
@@ -32,7 +32,7 @@ class MoaApp : Application() {
 
 /** Unpacks the bundled Python + yt-dlp + ffmpeg once per process, then tries to update yt-dlp. */
 object Engine {
-    private const val TAG = "MoaEngine"
+    private const val TAG = "YunEngine"
     private const val KEY_LAST_UPDATE = "last_ytdlp_update"
     private const val UPDATE_INTERVAL_MS = 24L * 60 * 60 * 1000
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

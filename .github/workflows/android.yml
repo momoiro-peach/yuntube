@@ -65,13 +65,13 @@ jobs:
           mkdir -p out
           for f in app/build/outputs/apk/release/*.apk; do
             abi=$(basename "$f" .apk | sed -e 's/^app-//' -e 's/-release$//')
-            cp "$f" "out/MoaVideo-${{ steps.ver.outputs.name }}-${abi}.apk"
+            cp "$f" "out/YunTube-${{ steps.ver.outputs.name }}-${abi}.apk"
           done
           ls -la out
 
       - uses: actions/upload-artifact@v5
         with:
-          name: MoaVideo-${{ steps.ver.outputs.name }}
+          name: YunTube-${{ steps.ver.outputs.name }}
           path: out/*.apk
 
   release:
@@ -83,7 +83,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v5
         with:
-          name: MoaVideo-${{ needs.build.outputs.version }}
+          name: YunTube-${{ needs.build.outputs.version }}
           path: out
 
       - name: Publish GitHub Release
@@ -93,6 +93,6 @@ jobs:
           generate_release_notes: true
           body: |
             ## 설치할 파일
-            - 대부분의 최신 휴대폰: `MoaVideo-*-arm64-v8a.apk`
-            - 잘 모르겠으면: `MoaVideo-*-universal.apk` (용량이 큼)
-            - 오래된 32비트 휴대폰: `MoaVideo-*-armeabi-v7a.apk`
+            - 대부분의 최신 휴대폰: `YunTube-*-arm64-v8a.apk`
+            - 잘 모르겠으면: `YunTube-*-universal.apk` (용량이 큼)
+            - 오래된 32비트 휴대폰: `YunTube-*-armeabi-v7a.apk`

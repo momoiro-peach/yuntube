@@ -1,4 +1,4 @@
-package com.moavideo.app
+package com.yuntube.app
 
 import android.app.RecoverableSecurityException
 import android.content.ContentResolver
@@ -21,7 +21,7 @@ sealed interface DeleteResult {
 
 /** Deletes saved videos from shared storage. Call off the main thread. */
 object VideoFiles {
-    private const val TAG = "MoaFiles"
+    private const val TAG = "YunFiles"
 
     fun delete(context: Context, uriString: String): DeleteResult {
         val uri = Uri.parse(uriString)

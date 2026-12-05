@@ -1,4 +1,4 @@
-package com.moavideo.app
+package com.yuntube.app
 
 import android.content.ContentValues
 import android.content.Context
@@ -20,13 +20,21 @@ data class VideoMeta(
     val maxHeight: Int?,
 )
 
+/** What to save: a video at a maximum height, or the audio track as MP3. */
 enum class Quality(val height: Int, val label: String) {
     P720(720, "720p"),
     P1080(1080, "1080p"),
+    MP3(0, "MP3"),
+    ;
+
+    val isAudio: Boolean get() = this == MP3
 }
 
 object Downloader {
-    private const val SAVE_FOLDER = "MoaVideo"
+    private const val SAVE_FOLDER = "YunTube"
+    private val MUSIC_URL = Regex("""^(https?://)?music\.youtube\.com/""", RegexOption.IGNORE_CASE)
+
+    fun isMusicUrl(url: String): Boolean = MUSIC_URL.containsMatchIn(url.trim())
 
     fun fetchInfo(url: String): VideoMeta {
         val request = YoutubeDLRequest(url).apply { addOption("--no-playlist") }
@@ -48,7 +56,7 @@ object Downloader {
      * Format selector: best video at or below [Quality.height] (H.264 preferred for player
      * compatibility) merged with the best audio; falls back to progressive/best formats.
      */
-    fun formatSelector(quality: Quality): String {
+    private fun videoSelector(quality: Quality): String {
         val h = quality.height
         return "bv*[height<=$h][vcodec^=avc1]+ba[ext=m4a]/" +
             "bv*[height<=$h][vcodec!^=av01]+ba[ext=m4a]/" +
@@ -58,67 +66,79 @@ object Downloader {
     }
 
     /**
-     * Downloads into a private work dir, then publishes the result to Movies/MoaVideo.
-     * Returns the Uri of the saved video.
+     * One download attempt into [workDir], then publishes the result to Movies/ or Music/YunTube.
+     * Partial files an earlier, interrupted attempt left in [workDir] are resumed by yt-dlp, so
+     * the caller keeps the folder between attempts and deletes it when done.
      */
     fun download(
         context: Context,
         url: String,
         quality: Quality,
+        workDir: File,
         processId: String,
         onProgress: (percent: Float, etaSec: Long, line: String) -> Unit,
     ): Uri {
-        val workDir = File(context.cacheDir, "dl/$processId").apply {
-            deleteRecursively()
-            mkdirs()
-        }
-        try {
-            val request = YoutubeDLRequest(url).apply {
-                addOption("--no-playlist")
-                addOption("--no-mtime")
-                addOption("-f", formatSelector(quality))
+        workDir.mkdirs()
+        val request = YoutubeDLRequest(url).apply {
+            addOption("--no-playlist")
+            addOption("--no-mtime")
+            addOption("--continue")
+            if (quality.isAudio) {
+                addOption("-f", "ba/b")
+                addOption("-x")
+                addOption("--audio-format", "mp3")
+                addOption("--audio-quality", "0")
+                addOption("--embed-metadata")
+                addOption("-o", "${workDir.absolutePath}/%(title).100B.%(ext)s")
+            } else {
+                addOption("-f", videoSelector(quality))
                 addOption("--merge-output-format", "mp4")
                 addOption("-o", "${workDir.absolutePath}/%(title).100B [${quality.label}].%(ext)s")
             }
-            YoutubeDL.getInstance().execute(request, processId) { progress, eta, line ->
-                onProgress(progress, eta, line)
-            }
-            val output = workDir.listFiles()
-                ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
-                ?.maxByOrNull { it.length() }
-                ?: error("다운로드된 파일을 찾을 수 없습니다")
-            return publish(context, output)
-        } finally {
-            workDir.deleteRecursively()
         }
+        YoutubeDL.getInstance().execute(request, processId) { progress, eta, line ->
+            onProgress(progress, eta, line)
+        }
+        val output = workDir.listFiles()
+            ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
+            ?.filter { !quality.isAudio || it.extension.equals("mp3", ignoreCase = true) }
+            ?.maxByOrNull { it.length() }
+            ?: error("다운로드된 파일을 찾을 수 없습니다")
+        return publish(context, output, quality.isAudio)
     }
 
     fun cancel(processId: String) {
         YoutubeDL.getInstance().destroyProcessById(processId)
     }
 
-    private fun publish(context: Context, file: File): Uri {
-        val mime = when (file.extension.lowercase()) {
-            "webm" -> "video/webm"
-            "mkv" -> "video/x-matroska"
+    private fun publish(context: Context, file: File, audio: Boolean): Uri {
+        val mime = when {
+            audio -> "audio/mpeg"
+            file.extension.equals("webm", true) -> "video/webm"
+            file.extension.equals("mkv", true) -> "video/x-matroska"
             else -> "video/mp4"
         }
+        val publicDir = if (audio) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
             val values = ContentValues().apply {
-                put(MediaStore.Video.Media.DISPLAY_NAME, file.name)
-                put(MediaStore.Video.Media.MIME_TYPE, mime)
-                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/$SAVE_FOLDER")
-                put(MediaStore.Video.Media.IS_PENDING, 1)
+                put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "$publicDir/$SAVE_FOLDER")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
-            val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val collection = if (audio) {
+                MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            } else {
+                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            }
             val uri = resolver.insert(collection, values) ?: error("저장 위치를 만들 수 없습니다")
             try {
                 resolver.openOutputStream(uri)?.use { out ->
                     file.inputStream().use { it.copyTo(out) }
                 } ?: error("저장 파일을 열 수 없습니다")
                 values.clear()
-                values.put(MediaStore.Video.Media.IS_PENDING, 0)
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
             } catch (e: Exception) {
                 resolver.delete(uri, null, null)
@@ -127,7 +147,7 @@ object Downloader {
             uri
         } else {
             @Suppress("DEPRECATION")
-            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), SAVE_FOLDER)
+            val dir = File(Environment.getExternalStoragePublicDirectory(publicDir), SAVE_FOLDER)
             dir.mkdirs()
             var target = File(dir, file.name)
             var n = 1
@@ -136,15 +156,17 @@ object Downloader {
                 n++
             }
             file.copyTo(target)
-            // Register in MediaStore so gallery apps see it and we get a shareable content:// Uri
-            // (file:// Uris cannot be handed to other apps).
+            // Register in MediaStore so gallery/music apps see it and we get a shareable
+            // content:// Uri (file:// Uris cannot be handed to other apps).
             @Suppress("DEPRECATION")
             val values = ContentValues().apply {
-                put(MediaStore.Video.Media.DATA, target.absolutePath)
-                put(MediaStore.Video.Media.DISPLAY_NAME, target.name)
-                put(MediaStore.Video.Media.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.DATA, target.absolutePath)
+                put(MediaStore.MediaColumns.DISPLAY_NAME, target.name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
             }
-            runCatching { context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) }
+            val collection = if (audio) MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            runCatching { context.contentResolver.insert(collection, values) }
                 .getOrNull()
                 ?: run {
                     // The file is saved either way; fall back to a scan (the play button may not work).

@@ -1,4 +1,4 @@
-package com.moavideo.app
+package com.yuntube.app
 
 import android.content.Context
 import android.util.Log
@@ -17,11 +17,13 @@ data class HistoryItem(
     val quality: String,
     val sourceUrl: String,
     val savedAt: Long,
-)
+) {
+    val isAudio: Boolean get() = quality == Quality.MP3.label
+}
 
 /** Saved-videos list, newest first, persisted as a small JSON file in app storage. */
 object HistoryStore {
-    private const val TAG = "MoaHistory"
+    private const val TAG = "YunHistory"
     private lateinit var file: File
     private val _items = MutableStateFlow<List<HistoryItem>>(emptyList())
     val items: StateFlow<List<HistoryItem>> = _items
