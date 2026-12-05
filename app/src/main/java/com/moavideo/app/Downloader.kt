@@ -1,0 +1,156 @@
+package com.moavideo.app
+
+import android.content.ContentValues
+import android.content.Context
+import android.media.MediaScannerConnection
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import java.io.File
+
+data class VideoMeta(
+    val title: String,
+    val thumbnail: String?,
+    val durationSec: Int,
+    val uploader: String?,
+    /** Highest video height YouTube offers for this video, or null if unknown. */
+    val maxHeight: Int?,
+)
+
+enum class Quality(val height: Int, val label: String) {
+    P720(720, "720p"),
+    P1080(1080, "1080p"),
+}
+
+object Downloader {
+    private const val SAVE_FOLDER = "MoaVideo"
+
+    fun fetchInfo(url: String): VideoMeta {
+        val request = YoutubeDLRequest(url).apply { addOption("--no-playlist") }
+        val info = YoutubeDL.getInstance().getInfo(request)
+        val maxHeight = info.formats
+            ?.filter { it.vcodec != null && it.vcodec != "none" }
+            ?.maxOfOrNull { it.height }
+            ?.takeIf { it > 0 }
+        return VideoMeta(
+            title = info.title ?: "제목 없음",
+            thumbnail = info.thumbnail,
+            durationSec = info.duration,
+            uploader = info.uploader,
+            maxHeight = maxHeight,
+        )
+    }
+
+    /**
+     * Format selector: best video at or below [Quality.height] (H.264 preferred for player
+     * compatibility) merged with the best audio; falls back to progressive/best formats.
+     */
+    fun formatSelector(quality: Quality): String {
+        val h = quality.height
+        return "bv*[height<=$h][vcodec^=avc1]+ba[ext=m4a]/" +
+            "bv*[height<=$h][vcodec!^=av01]+ba[ext=m4a]/" +
+            "bv*[height<=$h]+ba/" +
+            "b[height<=$h]/" +
+            "b"
+    }
+
+    /**
+     * Downloads into a private work dir, then publishes the result to Movies/MoaVideo.
+     * Returns the Uri of the saved video.
+     */
+    fun download(
+        context: Context,
+        url: String,
+        quality: Quality,
+        processId: String,
+        onProgress: (percent: Float, etaSec: Long, line: String) -> Unit,
+    ): Uri {
+        val workDir = File(context.cacheDir, "dl/$processId").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        try {
+            val request = YoutubeDLRequest(url).apply {
+                addOption("--no-playlist")
+                addOption("--no-mtime")
+                addOption("-f", formatSelector(quality))
+                addOption("--merge-output-format", "mp4")
+                addOption("-o", "${workDir.absolutePath}/%(title).100B [${quality.label}].%(ext)s")
+            }
+            YoutubeDL.getInstance().execute(request, processId) { progress, eta, line ->
+                onProgress(progress, eta, line)
+            }
+            val output = workDir.listFiles()
+                ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
+                ?.maxByOrNull { it.length() }
+                ?: error("다운로드된 파일을 찾을 수 없습니다")
+            return publish(context, output)
+        } finally {
+            workDir.deleteRecursively()
+        }
+    }
+
+    fun cancel(processId: String) {
+        YoutubeDL.getInstance().destroyProcessById(processId)
+    }
+
+    private fun publish(context: Context, file: File): Uri {
+        val mime = when (file.extension.lowercase()) {
+            "webm" -> "video/webm"
+            "mkv" -> "video/x-matroska"
+            else -> "video/mp4"
+        }
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, file.name)
+                put(MediaStore.Video.Media.MIME_TYPE, mime)
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/$SAVE_FOLDER")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+            val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val uri = resolver.insert(collection, values) ?: error("저장 위치를 만들 수 없습니다")
+            try {
+                resolver.openOutputStream(uri)?.use { out ->
+                    file.inputStream().use { it.copyTo(out) }
+                } ?: error("저장 파일을 열 수 없습니다")
+                values.clear()
+                values.put(MediaStore.Video.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            } catch (e: Exception) {
+                resolver.delete(uri, null, null)
+                throw e
+            }
+            uri
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), SAVE_FOLDER)
+            dir.mkdirs()
+            var target = File(dir, file.name)
+            var n = 1
+            while (target.exists()) {
+                target = File(dir, "${file.nameWithoutExtension} ($n).${file.extension}")
+                n++
+            }
+            file.copyTo(target)
+            // Register in MediaStore so gallery apps see it and we get a shareable content:// Uri
+            // (file:// Uris cannot be handed to other apps).
+            @Suppress("DEPRECATION")
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DATA, target.absolutePath)
+                put(MediaStore.Video.Media.DISPLAY_NAME, target.name)
+                put(MediaStore.Video.Media.MIME_TYPE, mime)
+            }
+            runCatching { context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) }
+                .getOrNull()
+                ?: run {
+                    // The file is saved either way; fall back to a scan (the play button may not work).
+                    MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), arrayOf(mime), null)
+                    Uri.fromFile(target)
+                }
+        }
+    }
+}
