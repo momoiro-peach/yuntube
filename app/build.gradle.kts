@@ -15,10 +15,10 @@ android {
 
     defaultConfig {
         applicationId = "com.yuntube.app"
-        minSdk = 26
+        minSdk = 30 // Android 11+
         targetSdk = 35
         versionCode = (System.getenv("MOA_VERSION_CODE") ?: "1").toInt()
-        versionName = System.getenv("MOA_VERSION_NAME") ?: "0.3.0"
+        versionName = System.getenv("MOA_VERSION_NAME") ?: "0.3.1"
     }
 
     signingConfigs {
@@ -45,8 +45,9 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
-            isUniversalApk = true
+            // One APK for ordinary (64-bit ARM) phones only.
+            include("arm64-v8a")
+            isUniversalApk = false
         }
     }
 

@@ -3,15 +3,9 @@
 유튜브 링크를 넣으면 영상을 **720p / 1080p** MP4로, 유튜브 뮤직 링크는 **MP3 음원**으로 휴대폰에 저장하는 안드로이드 앱입니다. 화면은 삼성 One UI 스타일입니다.
 
 ## 설치
-[Releases](../../releases) 페이지에서 APK를 받아 설치하세요.
+[Releases](../../releases) 페이지에서 `YunTube-<버전>-arm64-v8a.apk`를 받아 설치하세요.
 
-| 파일 | 대상 |
-|---|---|
-| `YunTube-<버전>-arm64-v8a.apk` | 대부분의 최신 휴대폰 (권장) |
-| `YunTube-<버전>-armeabi-v7a.apk` | 오래된 32비트 휴대폰 |
-| `YunTube-<버전>-universal.apk` | 어떤 것을 받을지 모를 때 (용량 큼) |
-
-처음 설치할 때 "출처를 알 수 없는 앱 설치"를 허용해야 합니다. Android 8.0 이상에서 동작합니다.
+처음 설치할 때 "출처를 알 수 없는 앱 설치"를 허용해야 합니다. Android 11 이상 휴대폰에서 동작합니다.
 
 > v0.3.0부터 앱 이름과 패키지가 MoaVideo(`com.moavideo.app`)에서 YunTube(`com.yuntube.app`)로 바뀌었습니다. 새 앱으로 설치되며, MoaVideo는 따로 삭제하면 됩니다(이미 받은 파일은 `Movies/MoaVideo`에 그대로 남습니다).
 
@@ -31,7 +25,7 @@
 받은 영상·음원이 썸네일, 제목, 날짜와 함께 모입니다. 휴지통 아이콘으로 **파일까지 삭제**하거나 **목록에서만** 지울 수 있습니다.
 
 ## 구조
-- Kotlin + Jetpack Compose (Material 3, One UI 스타일 테마), minSdk 26 / targetSdk 35
+- Kotlin + Jetpack Compose (Material 3, One UI 스타일 테마), minSdk 30 / targetSdk 35
 - [youtubedl-android](https://github.com/JunkFood02/youtubedl-android) — yt-dlp, Python, ffmpeg 내장
 - 하루 한 번 yt-dlp를 최신 버전으로 업데이트합니다 (유튜브 변경에 대응).
 

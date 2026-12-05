@@ -1,0 +1,3 @@
+- 2026-12-05 v0.3.0: no local Android SDK, so compile checks ran only on GitHub Actions (~5 min per cycle); no device test.
+- Review round 1 found resume-limit bug (silent Idle + deleted partial files); fixed before release.
+- git mv with a PowerShell glob failed and a follow-up Remove-Item deleted sources; restored from HEAD. Use explicit paths.

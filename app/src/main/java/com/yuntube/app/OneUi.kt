@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -125,11 +125,15 @@ fun OneUiPage(
     modifier: Modifier = Modifier,
     spacing: Dp = 12.dp,
     state: LazyListState = rememberLazyListState(),
+    /** Small title at the top left instead of the large centred header (for the app name). */
+    compactTitle: Boolean = false,
     content: LazyListScope.() -> Unit,
 ) {
     val threshold = with(LocalDensity.current) { 120.dp.toPx() }
-    val collapsed by remember {
-        derivedStateOf { state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > threshold }
+    val collapsed by remember(compactTitle) {
+        derivedStateOf {
+            !compactTitle && (state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > threshold)
+        }
     }
     Box(modifier.fillMaxSize()) {
         LazyColumn(
@@ -138,7 +142,15 @@ fun OneUiPage(
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(spacing),
         ) {
-            item(key = "header") {
+            if (compactTitle) item(key = "header") {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 12.dp, top = 14.dp, bottom = 4.dp),
+                )
+            } else item(key = "header") {
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -256,12 +268,18 @@ class DialogAction(val label: String, val color: Color? = null, val onClick: () 
 /** One UI dialog: anchored near the bottom (within thumb reach), text buttons split by dividers. */
 @Composable
 fun OneDialog(title: String, message: String?, actions: List<DialogAction>, onDismiss: () -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    // decorFitsSystemWindows = false: the dialog window then receives the system bar insets, so
+    // systemBarsPadding() can keep the card above the navigation bar (otherwise the inset reads 0
+    // and the card is drawn underneath the buttons).
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
         Box(
             Modifier
                 .fillMaxSize()
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
-                .navigationBarsPadding()
+                .systemBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 16.dp),
             contentAlignment = Alignment.BottomCenter,
         ) {
