@@ -19,6 +19,8 @@ data class UiState(
     /** The URL [info] was fetched for, so stale info is never attached to another video. */
     val infoUrl: String? = null,
     val infoError: String? = null,
+    /** Set by a share from another app: start the download as soon as the engine is ready. */
+    val autoStart: Boolean = false,
 )
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -83,6 +85,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun onPermissionDenied() = DownloadManager.showError("영상을 저장하려면 저장공간 권한이 필요합니다")
 
     fun removeFromHistory(id: String) = HistoryStore.remove(id)
+
+    /** Text shared from another app. Returns a message to show when it can't be used. */
+    fun onShared(text: String): String? {
+        val url = UrlCheck.extract(text) ?: return "유튜브 영상 링크가 아니에요"
+        if (download.value is DownloadState.Running) {
+            return "이미 다른 영상을 받는 중이에요. 끝난 뒤 다시 공유해 주세요."
+        }
+        onUrlChange(url)
+        _ui.update { it.copy(autoStart = true) }
+        return null
+    }
+
+    fun consumeAutoStart() = _ui.update { it.copy(autoStart = false) }
 }
 
 object UrlCheck {
@@ -91,5 +106,12 @@ object UrlCheck {
         RegexOption.IGNORE_CASE,
     )
 
+    private val link = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+
     fun isYouTube(url: String): Boolean = pattern.containsMatchIn(url.trim())
+
+    /** Pulls the YouTube link out of shared text such as "Title\nhttps://youtu.be/…?si=…". */
+    fun extract(text: String): String? =
+        link.findAll(text).map { it.value }.firstOrNull(::isYouTube)
+            ?: text.trim().takeIf(::isYouTube)
 }

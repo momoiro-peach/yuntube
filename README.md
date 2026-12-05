@@ -21,6 +21,10 @@
 
 선택한 화질이 없는 영상은 그보다 낮은 최고 화질로 저장됩니다.
 
+**바로 받기:** 유튜브 앱에서 **공유 → MoaVideo**를 고르면 앱에서 선택된 화질(처음 실행 시 1080p)로 바로 다운로드를 시작합니다.
+
+**삭제:** 보관함에서 휴지통 아이콘을 누르면 휴대폰의 영상 파일까지 지우거나, 목록에서만 지울 수 있습니다. 앱을 다시 설치한 뒤에는 안드로이드가 삭제 허용 여부를 한 번 더 묻습니다.
+
 ## 구조
 - Kotlin + Jetpack Compose (Material 3), minSdk 26 / targetSdk 35
 - [youtubedl-android](https://github.com/JunkFood02/youtubedl-android) — yt-dlp, Python, ffmpeg 내장. 영상·음성을 따로 받아 ffmpeg로 MP4로 합칩니다.

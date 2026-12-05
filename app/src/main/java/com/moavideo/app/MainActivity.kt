@@ -1,9 +1,11 @@
 package com.moavideo.app
 
 import android.Manifest
+import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -13,6 +15,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.clickable
@@ -45,6 +48,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,10 +72,12 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,6 +95,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -100,6 +109,20 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent { MoaTheme { MainScreen(vm) } }
+        // Only on a fresh start: after rotation the same share intent must not start again.
+        if (savedInstanceState == null) handleShare(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShare(intent)
+    }
+
+    private fun handleShare(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
+        vm.onShared(text)?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
     }
 }
 
@@ -115,7 +138,10 @@ private fun MoaTheme(content: @Composable () -> Unit) {
 @Composable
 private fun MainScreen(vm: MainViewModel) {
     val history by vm.history.collectAsStateWithLifecycle()
+    val ui by vm.ui.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    // A shared link always lands on the download tab, where it starts.
+    LaunchedEffect(ui.autoStart) { if (ui.autoStart) tab = 0 }
 
     Scaffold(topBar = { TopAppBar(title = { Text("MoaVideo", fontWeight = FontWeight.Bold) }) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
@@ -180,6 +206,16 @@ private fun DownloadTab(vm: MainViewModel, onShowLibrary: () -> Unit) {
         }
     }
 
+    // Shared from another app: start once the engine is ready (it may still be unpacking).
+    val ready = engine is EngineState.Ready
+    LaunchedEffect(ui.autoStart, ready) {
+        if (ui.autoStart && ready) {
+            vm.consumeAutoStart()
+            vm.fetchInfo()
+            onDownloadClick()
+        }
+    }
+
     if (askMobileData) {
         MobileDataDialog(
             onUseWifi = {
@@ -204,7 +240,6 @@ private fun DownloadTab(vm: MainViewModel, onShowLibrary: () -> Unit) {
         EngineBanner(engine)
 
         val running = download is DownloadState.Running
-        val ready = engine is EngineState.Ready
         OutlinedTextField(
             value = ui.url,
             onValueChange = vm::onUrlChange,
@@ -417,17 +452,71 @@ private fun DownloadSection(
 @Composable
 private fun LibraryTab(items: List<HistoryItem>, onRemove: (String) -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var pendingRemove by remember { mutableStateOf<HistoryItem?>(null) }
+    // Item waiting on Android's "allow MoaVideo to delete this video?" prompt.
+    var awaitingConsent by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun handle(item: HistoryItem, result: DeleteResult, launch: (IntentSender) -> Unit) {
+        when (result) {
+            DeleteResult.Deleted -> {
+                onRemove(item.id)
+                Toast.makeText(context, "영상을 삭제했어요", Toast.LENGTH_SHORT).show()
+            }
+            is DeleteResult.NeedsConsent -> {
+                awaitingConsent = item.id
+                launch(result.sender)
+            }
+            is DeleteResult.Failed -> Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val consentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { res ->
+        val item = items.firstOrNull { it.id == awaitingConsent }
+        awaitingConsent = null
+        if (item == null || res.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { VideoFiles.afterConsent(context, item.uri) }
+            // A second prompt would mean the consent did not take; report instead of looping.
+            handle(item, if (result is DeleteResult.NeedsConsent) DeleteResult.Failed("파일을 지울 수 없어요") else result) {}
+        }
+    }
+
+    fun deleteFile(item: HistoryItem) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { VideoFiles.delete(context, item.uri) }
+            handle(item, result) { consentLauncher.launch(IntentSenderRequest.Builder(it).build()) }
+        }
+    }
 
     pendingRemove?.let { item ->
         AlertDialog(
             onDismissRequest = { pendingRemove = null },
-            title = { Text("목록에서 지울까요?") },
-            text = { Text("보관함 목록에서만 지워지고, 휴대폰에 저장된 영상 파일은 그대로 남아 있어요.") },
-            confirmButton = {
-                TextButton(onClick = { onRemove(item.id); pendingRemove = null }) { Text("지우기") }
+            icon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
+            title = { Text("영상을 삭제할까요?") },
+            text = {
+                Text(
+                    "\"${item.title}\"\n\n휴대폰에 저장된 영상 파일까지 지우면 되돌릴 수 없어요. " +
+                        "목록에서만 지우면 파일은 갤러리에 그대로 남아요.",
+                )
             },
-            dismissButton = { TextButton(onClick = { pendingRemove = null }) { Text("취소") } },
+            confirmButton = {
+                Button(
+                    onClick = { pendingRemove = null; deleteFile(item) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) { Text("파일까지 삭제") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { pendingRemove = null }) { Text("취소") }
+                    TextButton(onClick = { onRemove(item.id); pendingRemove = null }) { Text("목록에서만") }
+                }
+            },
         )
     }
 
@@ -492,7 +581,7 @@ private fun HistoryRow(item: HistoryItem, date: String, onClick: () -> Unit, onR
             )
         }
         IconButton(onClick = onRemove) {
-            Icon(Icons.Outlined.Delete, contentDescription = "목록에서 지우기", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.Outlined.Delete, contentDescription = "삭제", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
