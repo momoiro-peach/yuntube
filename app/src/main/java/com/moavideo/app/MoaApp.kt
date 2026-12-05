@@ -23,6 +23,8 @@ class MoaApp : Application() {
     override fun onCreate() {
         super.onCreate()
         DownloadService.createChannels(this)
+        // Leftovers from a download whose process was killed mid-way.
+        java.io.File(cacheDir, "dl").deleteRecursively()
         HistoryStore.init(this)
         Engine.start(this)
     }

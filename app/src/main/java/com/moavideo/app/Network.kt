@@ -8,13 +8,14 @@ import android.os.Build
 import android.provider.Settings
 
 object Network {
-    /** True when the active connection is cellular (not Wi-Fi / Ethernet), i.e. it costs data. */
+    /**
+     * True when the active connection is metered: cellular data, a phone hotspot, or a VPN
+     * running over cellular. These are the cases where downloading may cost money.
+     */
     fun isOnMobileData(context: Context): Boolean {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        return caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
-            !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-            !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        return !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
     /** Wi-Fi quick panel on Android 10+, full Wi-Fi settings before that. */

@@ -284,7 +284,7 @@ private fun MobileDataDialog(onUseWifi: () -> Unit, onProceed: () -> Unit, onDis
         title = { Text("모바일 데이터 사용 중") },
         text = {
             Text(
-                "지금 Wi-Fi가 아닌 모바일 네트워크에 연결되어 있어요. " +
+                "지금 모바일 데이터(또는 데이터 요금이 나가는 네트워크)에 연결되어 있어요. " +
                     "1080p 영상은 10분에 수백 MB가 될 수 있어 데이터 요금이 나올 수 있습니다.\n\n" +
                     "Wi-Fi에 연결한 뒤 다시 다운로드를 눌러 주세요.",
             )

@@ -60,7 +60,12 @@ object DownloadManager {
             putExtra(DownloadService.EXTRA_TITLE, title)
             putExtra(DownloadService.EXTRA_THUMBNAIL, thumbnail)
         }
-        ContextCompat.startForegroundService(context, intent)
+        try {
+            ContextCompat.startForegroundService(context, intent)
+        } catch (e: Exception) {
+            // e.g. background-start restrictions: never leave the UI stuck on "running".
+            _state.value = DownloadState.Error(ErrorText.from(e))
+        }
     }
 
     fun cancel() {
@@ -106,6 +111,8 @@ class DownloadService : Service() {
         private const val ID_RESULT = 2
 
         private val SPEED = Regex("""at\s+([\d.]+\s*[KMG]?i?B/s)""")
+        private val SPEED_UNKNOWN = Regex("""at\s+Unknown""")
+        private val ETA = Regex("""ETA\s+(?:(\d+):)?(\d+):(\d+)""")
 
         fun createChannels(context: Context) {
             val nm = context.getSystemService(NotificationManager::class.java)
@@ -131,14 +138,26 @@ class DownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_CANCEL -> DownloadManager.cancel()
+            ACTION_CANCEL -> {
+                DownloadManager.cancel()
+                if (work?.isActive != true) stopSelf()
+            }
             ACTION_START -> {
                 val url = intent.getStringExtra(EXTRA_URL)
                 val quality = intent.getStringExtra(EXTRA_QUALITY)
                     ?.let { runCatching { Quality.valueOf(it) }.getOrNull() } ?: Quality.P1080
                 val title = intent.getStringExtra(EXTRA_TITLE)
                 // Must enter the foreground promptly after startForegroundService().
-                startInForeground(progressNotification(title, "준비 중", null, indeterminate = true))
+                try {
+                    startInForeground(progressNotification(title, "준비 중", null, indeterminate = true))
+                } catch (e: Exception) {
+                    // e.g. Android 15 dataSync daily time budget used up.
+                    if (work?.isActive != true) {
+                        DownloadManager.set(DownloadState.Error(ErrorText.from(e)))
+                        stopSelf()
+                    }
+                    return START_NOT_STICKY
+                }
                 if (url == null) {
                     finish()
                 } else if (work?.isActive != true) {
@@ -150,7 +169,15 @@ class DownloadService : Service() {
         return START_NOT_STICKY
     }
 
+    /** Android 15: the dataSync time budget ran out. Stop promptly or the system kills the app. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        DownloadManager.cancel()
+        finish()
+    }
+
     override fun onDestroy() {
+        // run() blocks on the yt-dlp process, so cancelling the scope alone would not stop it.
+        if (work?.isActive == true) DownloadManager.cancel()
         scope.cancel()
         super.onDestroy()
     }
@@ -172,7 +199,9 @@ class DownloadService : Service() {
 
         var streams = 0
         val result = runCatching {
-            Downloader.download(this, url, quality, id) { p, eta, line ->
+            // Cancel pressed while the video info was still loading.
+            if (DownloadManager.cancelRequested) throw YoutubeDL.CanceledException()
+            Downloader.download(this, url, quality, id) { p, libEta, line ->
                 // A cancel pressed before the process was registered is retried here.
                 if (DownloadManager.cancelRequested) Downloader.cancel(id)
                 // Video and audio download as separate streams, each going 0→100%.
@@ -184,11 +213,16 @@ class DownloadService : Service() {
                     else -> null
                 }
                 val speed = SPEED.find(line)?.groupValues?.get(1)?.let(::prettySpeed)
+                val speedUnknown = SPEED_UNKNOWN.containsMatchIn(line)
+                // The library reads "ETA 1:02:03" as 62s; parse hours ourselves.
+                val eta = ETA.find(line)?.groupValues?.let { g ->
+                    (g[1].toLongOrNull() ?: 0) * 3600 + g[2].toLong() * 60 + g[3].toLong()
+                } ?: libEta
                 DownloadManager.updateRunning { cur ->
                     cur.copy(
                         percent = if (p >= 0) p else cur.percent,
                         etaSec = eta,
-                        speed = if (merging) null else speed ?: cur.speed,
+                        speed = if (merging || speedUnknown) null else speed ?: cur.speed,
                         phase = phase ?: cur.phase,
                     )
                 }
@@ -200,6 +234,9 @@ class DownloadService : Service() {
         DownloadManager.cancelRequested = false
 
         val finalTitle = title ?: "영상"
+        // Leave the foreground before publishing the result, so a new download started from
+        // the result screen is not swallowed by this service stopping itself.
+        finish()
         result.fold(
             onSuccess = { uri ->
                 HistoryStore.add(
@@ -214,7 +251,8 @@ class DownloadService : Service() {
                     ),
                 )
                 DownloadManager.set(DownloadState.Done(uri, finalTitle))
-                postResult("저장 완료", finalTitle, videoIntent(uri))
+                // file:// Uris (Android 8–9 fallback) cannot be handed to other apps.
+                postResult("저장 완료", finalTitle, if (uri.scheme == "file") appIntent() else videoIntent(uri))
             },
             onFailure = { e ->
                 if (canceled || e is YoutubeDL.CanceledException) {
@@ -226,7 +264,6 @@ class DownloadService : Service() {
                 }
             },
         )
-        finish()
     }
 
     private fun finish() {
