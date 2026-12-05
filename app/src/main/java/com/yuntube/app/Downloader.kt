@@ -34,6 +34,8 @@ object Downloader {
     private const val SAVE_FOLDER = "YunTube"
     private val MUSIC_URL = Regex("""^(https?://)?music\.youtube\.com/""", RegexOption.IGNORE_CASE)
 
+    private val INTERMEDIATE = Regex("""\.(f\d+(-\w+)?|temp)\.\w+$""")
+
     fun isMusicUrl(url: String): Boolean = MUSIC_URL.containsMatchIn(url.trim())
 
     fun fetchInfo(url: String): VideoMeta {
@@ -100,7 +102,10 @@ object Downloader {
             onProgress(progress, eta, line)
         }
         val output = workDir.listFiles()
+            // Skip partial files and intermediate streams (".f137.mp4", ".temp.mp4") that an
+            // interrupted earlier attempt may have left next to the final file.
             ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") }
+            ?.filter { !INTERMEDIATE.containsMatchIn(it.name) }
             ?.filter { !quality.isAudio || it.extension.equals("mp3", ignoreCase = true) }
             ?.maxByOrNull { it.length() }
             ?: error("다운로드된 파일을 찾을 수 없습니다")

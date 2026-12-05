@@ -161,7 +161,7 @@ class DownloadService : Service() {
         private val NETWORK_ERROR = Regex(
             "timed out|Connection (reset|refused|aborted)|Network is unreachable|" +
                 "Failed to resolve|Unable to resolve host|Temporary failure in name resolution|" +
-                "Remote end closed|IncompleteRead|ssl|Unable to download",
+                "Remote end closed|IncompleteRead|SSLError|EOF occurred|urlopen error|HTTP Error 5\\d\\d",
             RegexOption.IGNORE_CASE,
         )
 
@@ -188,6 +188,10 @@ class DownloadService : Service() {
     private var netCheck: Job? = null
     @Volatile private var pausedForNetwork = false
     @Volatile private var timedOut = false
+    /** ffmpeg merge / MP3 conversion has started: no network needed any more. */
+    @Volatile private var postProcessing = false
+    /** run() is publishing its result; stopping this service must not cancel anything. */
+    @Volatile private var finishing = false
     private var wakeLock: PowerManager.WakeLock? = null
 
     private val netCallback = object : ConnectivityManager.NetworkCallback() {
@@ -212,7 +216,10 @@ class DownloadService : Service() {
                 DownloadManager.cancel()
                 if (work?.isActive != true) stopSelf()
             }
-            ACTION_USE_MOBILE -> DownloadManager.useMobileData()
+            ACTION_USE_MOBILE -> {
+                DownloadManager.useMobileData()
+                if (work?.isActive != true) stopSelf()
+            }
             ACTION_START -> {
                 val url = intent.getStringExtra(EXTRA_URL)
                 val quality = intent.getStringExtra(EXTRA_QUALITY)
@@ -233,7 +240,8 @@ class DownloadService : Service() {
                     finish()
                 } else if (work?.isActive != true) {
                     timedOut = false
-                    work = scope.launch { run(url, quality, title, intent.getStringExtra(EXTRA_THUMBNAIL)) }
+                    finishing = false
+                    work =scope.launch { run(url, quality, title, intent.getStringExtra(EXTRA_THUMBNAIL)) }
                 }
             }
             else -> if (work?.isActive != true) stopSelf()
@@ -250,7 +258,7 @@ class DownloadService : Service() {
 
     override fun onDestroy() {
         // run() blocks on the yt-dlp process, so cancelling the scope alone would not stop it.
-        if (work?.isActive == true) DownloadManager.cancel()
+        if (work?.isActive == true && !finishing) DownloadManager.cancel()
         DownloadManager.onSignal = null
         runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(netCallback) }
         releaseWakeLock()
@@ -269,6 +277,8 @@ class DownloadService : Service() {
         netCheck = scope.launch {
             delay(3000)
             val id = DownloadManager.processId ?: return@launch
+            // Merging / converting runs locally; stopping it would only redo finished work.
+            if (postProcessing) return@launch
             if (!Connectivity.isUsable(this@DownloadService, DownloadManager.allowMetered)) {
                 pausedForNetwork = true
                 Downloader.cancel(id)
@@ -298,6 +308,7 @@ class DownloadService : Service() {
                 if (DownloadManager.cancelRequested) throw YoutubeDL.CanceledException()
 
                 pausedForNetwork = false
+                postProcessing = false
                 DownloadManager.processId = id
                 acquireWakeLock()
                 val attempt = runCatching { transfer(url, quality, workDir, id) }
@@ -306,12 +317,14 @@ class DownloadService : Service() {
 
                 val failure = attempt.exceptionOrNull() ?: return@runCatching attempt.getOrThrow()
                 if (DownloadManager.cancelRequested) throw failure
-                // Paused by us, or the connection failed: wait for the network and resume.
-                val networkTrouble = pausedForNetwork ||
-                    !Connectivity.isUsable(this, DownloadManager.allowMetered) ||
+                // We paused it on purpose (Wi-Fi gone): not a failure, wait and resume. No limit.
+                if (pausedForNetwork) continue
+                // The transfer itself failed: retry only if it looks like a connection problem.
+                val networkTrouble = !Connectivity.isUsable(this, DownloadManager.allowMetered) ||
                     NETWORK_ERROR.containsMatchIn(failure.message.orEmpty())
-                if (!networkTrouble || ++resumes > MAX_RESUMES) throw failure
-                if (!pausedForNetwork) delay(3000) // let the connection settle before retrying
+                if (!networkTrouble) throw failure
+                if (++resumes > MAX_RESUMES) throw RetryLimitException()
+                delay(3000) // let the connection settle before retrying
                 DownloadManager.updateRunning { it.copy(phase = "이어받기 준비 중", speed = null, etaSec = -1) }
             }
             @Suppress("UNREACHABLE_CODE")
@@ -324,6 +337,7 @@ class DownloadService : Service() {
         val finalTitle = title ?: if (quality.isAudio) "음원" else "영상"
         // Leave the foreground before publishing the result, so a new download started from
         // the result screen is not swallowed by this service stopping itself.
+        finishing = true
         finish()
         result.fold(
             onSuccess = { uri ->
@@ -350,7 +364,7 @@ class DownloadService : Service() {
                         DownloadManager.set(DownloadState.Error(msg))
                         postResult("다운로드 중단", msg, appIntent())
                     }
-                    canceled || e is YoutubeDL.CanceledException -> DownloadManager.set(DownloadState.Idle)
+                    canceled -> DownloadManager.set(DownloadState.Idle)
                     else -> {
                         val msg = ErrorText.from(e)
                         DownloadManager.set(DownloadState.Error(msg))
@@ -389,7 +403,7 @@ class DownloadService : Service() {
         var streams = 0
         return Downloader.download(this, url, quality, workDir, id) { p, libEta, line ->
             // A cancel or pause requested before the process was registered is retried here.
-            if (DownloadManager.cancelRequested || pausedForNetwork) Downloader.cancel(id)
+            if (DownloadManager.cancelRequested || (pausedForNetwork && !postProcessing)) Downloader.cancel(id)
             // Video and audio download as separate streams, each going 0→100%.
             if (line.contains("[download] Destination:")) streams++
             val converting = line.contains("[ExtractAudio]") || line.contains("[Metadata]")
@@ -405,6 +419,7 @@ class DownloadService : Service() {
                 else -> null
             }
             val busy = converting || merging
+            if (busy) postProcessing = true
             val speed = SPEED.find(line)?.groupValues?.get(1)?.let(::prettySpeed)
             val speedUnknown = SPEED_UNKNOWN.containsMatchIn(line)
             // The library reads "ETA 1:02:03" as 62s; parse hours ourselves.
@@ -538,6 +553,8 @@ class DownloadService : Service() {
     /** yt-dlp prints binary units (MiB/s); show them the way phones usually do (MB/s). */
     private fun prettySpeed(raw: String): String = raw.replace(" ", "").replace("iB", "B")
 }
+
+private class RetryLimitException : Exception("연결이 계속 끊겨 중단했어요. 연결을 확인하고 다시 시도해 주세요.")
 
 fun formatDuration(sec: Int): String {
     val h = sec / 3600

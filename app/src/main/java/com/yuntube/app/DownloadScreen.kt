@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -67,7 +68,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 
 @Composable
-fun DownloadScreen(vm: MainViewModel) {
+fun DownloadScreen(vm: MainViewModel, listState: LazyListState) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val engine by vm.engine.collectAsStateWithLifecycle()
     val download by vm.download.collectAsStateWithLifecycle()
@@ -136,7 +137,7 @@ fun DownloadScreen(vm: MainViewModel) {
 
     val running = download is DownloadState.Running
     Column(Modifier.fillMaxSize()) {
-        OneUiPage(title = "YunTube", subtitle = "유튜브 영상과 음원을 저장해요", modifier = Modifier.weight(1f)) {
+        OneUiPage(title = "YunTube", subtitle = "유튜브 영상과 음원을 저장해요", modifier = Modifier.weight(1f), state = listState) {
             if (!ready) item(key = "engine") { EngineCard(engine) }
             item(key = "link") { LinkCard(ui, enabled = !running, onChange = vm::onUrlChange) }
             if (ui.info != null || ui.loadingInfo) item(key = "preview") { PreviewCard(ui) }

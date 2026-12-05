@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -59,7 +60,7 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun LibraryScreen(items: List<HistoryItem>, onRemove: (String) -> Unit) {
+fun LibraryScreen(items: List<HistoryItem>, listState: LazyListState, onRemove: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var pendingRemove by remember { mutableStateOf<HistoryItem?>(null) }
@@ -126,7 +127,7 @@ fun LibraryScreen(items: List<HistoryItem>, onRemove: (String) -> Unit) {
     }
     val dateFormat = remember { SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.KOREA) }
 
-    OneUiPage(title = "보관함", subtitle = subtitle, spacing = 0.dp) {
+    OneUiPage(title = "보관함", subtitle = subtitle, spacing = 0.dp, state = listState) {
         if (items.isEmpty()) {
             item(key = "empty") {
                 RoundCard {

@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -40,8 +41,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent { YunTheme { MainScreen(vm) } }
-        // Only on a fresh start: after rotation the same share intent must not start again.
-        if (savedInstanceState == null) handleShare(intent)
+        // Only on a fresh start: after rotation, or when reopened from Recents, the same share
+        // intent is delivered again and must not start a second download.
+        val fromRecents = (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        if (savedInstanceState == null && !fromRecents) handleShare(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -62,6 +65,9 @@ private fun MainScreen(vm: MainViewModel) {
     val history by vm.history.collectAsStateWithLifecycle()
     val ui by vm.ui.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    // Kept here so each tab keeps its scroll position when switching tabs.
+    val downloadList = rememberLazyListState()
+    val libraryList = rememberLazyListState()
     // A shared link always lands on the download tab, where it starts.
     LaunchedEffect(ui.autoStart) { if (ui.autoStart) tab = 0 }
 
@@ -76,8 +82,8 @@ private fun MainScreen(vm: MainViewModel) {
     ) { pad ->
         Box(Modifier.padding(pad)) {
             when (tab) {
-                0 -> DownloadScreen(vm)
-                else -> LibraryScreen(history, onRemove = vm::removeFromHistory)
+                0 -> DownloadScreen(vm, downloadList)
+                else -> LibraryScreen(history, libraryList, onRemove = vm::removeFromHistory)
             }
         }
     }
