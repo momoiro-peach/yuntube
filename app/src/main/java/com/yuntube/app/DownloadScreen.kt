@@ -152,7 +152,7 @@ fun DownloadScreen(vm: MainViewModel, listState: LazyListState) {
         Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)) {
             BottomPanel(
                 state = download,
-                canStart = ready && UrlCheck.isSupported(ui.url) && !ui.needsPick,
+                canStart = ready && UrlCheck.isSupported(ui.url) && !ui.needsPick && !ui.loadingInfo,
                 isAudio = ui.quality.isAudio,
                 onStart = ::onDownloadClick,
                 onCancel = vm::cancelDownload,

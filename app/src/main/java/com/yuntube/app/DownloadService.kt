@@ -77,6 +77,7 @@ object DownloadManager {
         allowMetered: Boolean,
         /** The page a picked video was found on, sent as Referer. */
         referer: String? = null,
+        playlistItem: Int? = null,
     ) {
         if (_state.value is DownloadState.Running) return
         cancelRequested = false
@@ -89,6 +90,7 @@ object DownloadManager {
             putExtra(DownloadService.EXTRA_TITLE, title)
             putExtra(DownloadService.EXTRA_THUMBNAIL, thumbnail)
             putExtra(DownloadService.EXTRA_REFERER, referer)
+            putExtra(DownloadService.EXTRA_ITEM, playlistItem ?: 0)
         }
         try {
             ContextCompat.startForegroundService(context, intent)
@@ -146,6 +148,7 @@ class DownloadService : Service() {
         const val EXTRA_TITLE = "title"
         const val EXTRA_THUMBNAIL = "thumbnail"
         const val EXTRA_REFERER = "referer"
+        const val EXTRA_ITEM = "playlist_item"
 
         const val CHANNEL_PROGRESS = "download_progress"
         const val CHANNEL_RESULT = "download_result"
@@ -247,7 +250,8 @@ class DownloadService : Service() {
                     finishing = false
                     val thumb = intent.getStringExtra(EXTRA_THUMBNAIL)
                     val referer = intent.getStringExtra(EXTRA_REFERER)
-                    work = scope.launch { run(url, quality, title, thumb, referer) }
+                    val item = intent.getIntExtra(EXTRA_ITEM, 0).takeIf { it > 0 }
+                    work = scope.launch { run(url, quality, title, thumb, Source(referer, item)) }
                 }
             }
             else -> if (work?.isActive != true) stopSelf()
@@ -297,7 +301,7 @@ class DownloadService : Service() {
         quality: Quality,
         knownTitle: String?,
         knownThumb: String?,
-        referer: String?,
+        source: Source,
     ) {
         val id = UUID.randomUUID().toString()
         val workDir = File(cacheDir, "dl/$id")
@@ -310,7 +314,7 @@ class DownloadService : Service() {
                 if (!awaitNetwork()) throw YoutubeDL.CanceledException()
                 // Title/thumbnail are needed for the notification and the saved list.
                 if (title == null) {
-                    runCatching { Downloader.fetchInfo(url, referer) }.getOrNull()?.let { info ->
+                    runCatching { Downloader.fetchInfo(url, source.referer, source.playlistItem) }.getOrNull()?.let { info ->
                         title = info.title
                         thumbnail = info.thumbnail
                         DownloadManager.updateRunning { it.copy(title = info.title) }
@@ -323,7 +327,7 @@ class DownloadService : Service() {
                 postProcessing = false
                 DownloadManager.processId = id
                 acquireWakeLock()
-                val attempt = runCatching { transfer(url, quality, workDir, id, referer) }
+                val attempt = runCatching { transfer(url, quality, workDir, id, source) }
                 releaseWakeLock()
                 DownloadManager.processId = null
 
@@ -411,9 +415,14 @@ class DownloadService : Service() {
         }
     }
 
-    private fun transfer(url: String, quality: Quality, workDir: File, id: String, referer: String?): Uri {
+    /** Where a video picked from a web page came from. */
+    private data class Source(val referer: String?, val playlistItem: Int?)
+
+    private fun transfer(url: String, quality: Quality, workDir: File, id: String, source: Source): Uri {
         var streams = 0
-        return Downloader.download(this, url, quality, workDir, id, referer) { p, libEta, line ->
+        return Downloader.download(
+            this, url, quality, workDir, id, source.referer, source.playlistItem,
+        ) { p, libEta, line ->
             // A cancel or pause requested before the process was registered is retried here.
             if (DownloadManager.cancelRequested || (pausedForNetwork && !postProcessing)) Downloader.cancel(id)
             // Video and audio download as separate streams, each going 0→100%.

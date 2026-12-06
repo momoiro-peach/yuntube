@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 data class UiState(
     val url: String = "",
@@ -53,6 +54,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private var infoJob: Job? = null
 
+    /** The running yt-dlp page lookup, stopped when the link changes. */
+    @Volatile private var probeId: String? = null
+
+    private fun stopLookup() {
+        infoJob?.cancel()
+        probeId?.let { Downloader.cancel(it) }
+        probeId = null
+    }
+
     /** MP3 was picked automatically for a YouTube Music link (not by the user). */
     private var autoMp3 = false
 
@@ -92,15 +102,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * one video shows its preview; a page with several videos shows them as a list.
      */
     private fun maybeFetchInfo(debounce: Boolean) {
-        infoJob?.cancel()
         val s = _ui.value
-        if (!UrlCheck.isSupported(s.url) || s.infoUrl == s.url) return
+        // Same link already looked at (e.g. a repeated "engine ready"): keep any running lookup.
+        if (s.infoUrl == s.url && s.url.isNotEmpty()) return
+        stopLookup()
+        if (!UrlCheck.isSupported(s.url)) return
         if (engine.value !is EngineState.Ready) return
         val url = s.url
+        val pid = "probe-" + UUID.randomUUID()
         infoJob = viewModelScope.launch {
             if (debounce) delay(400) // typing: wait until the link is complete
             _ui.update { it.copy(loadingInfo = true, infoError = null) }
-            val result = withContext(Dispatchers.IO) { runCatching { PageProbe.probe(url) } }
+            probeId = pid
+            val result = withContext(Dispatchers.IO) { runCatching { PageProbe.probe(url, pid) } }
+            if (probeId == pid) probeId = null
             if (_ui.value.url != url) return@launch
             when (val found = result.getOrNull()) {
                 is ProbeResult.Single -> _ui.update {
@@ -134,10 +149,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         infoJob?.cancel()
         infoJob = viewModelScope.launch {
             val meta = withContext(Dispatchers.IO) {
-                runCatching { Downloader.fetchInfo(video.url, referer = page) }.getOrNull()
+                runCatching { Downloader.fetchInfo(video.url, referer = page, playlistItem = video.playlistItem) }
+                    .getOrNull()
             } ?: return@launch
             _ui.update {
-                if (it.url != page || it.infoTarget != video.url) it
+                if (it.url != page || it.selected != index || it.infoTarget != video.url) it
                 else it.copy(
                     info = meta.copy(
                         // Generic titles ("videoplayback") are worse than the page's own.
@@ -156,6 +172,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             DownloadManager.showError("영상 페이지 링크(https://…)를 입력해 주세요")
             return false
         }
+        if (_ui.value.loadingInfo) {
+            DownloadManager.showError("영상을 찾는 중이에요. 잠시만 기다려 주세요")
+            return false
+        }
         if (_ui.value.needsPick) {
             DownloadManager.showError("받을 영상을 목록에서 골라 주세요")
             return false
@@ -169,9 +189,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val s = _ui.value
         val target = s.target
         val meta = s.info?.takeIf { s.infoTarget == target }
-        val referer = s.url.takeIf { s.selectedVideo != null }
+        val picked = s.selectedVideo
         DownloadManager.start(
-            getApplication<Application>(), target, s.quality, meta?.title, meta?.thumbnail, allowMetered, referer,
+            getApplication<Application>(), target, s.quality, meta?.title, meta?.thumbnail, allowMetered,
+            referer = s.url.takeIf { picked != null },
+            playlistItem = picked?.playlistItem,
         )
     }
 

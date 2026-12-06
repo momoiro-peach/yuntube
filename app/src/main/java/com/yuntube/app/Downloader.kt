@@ -59,10 +59,10 @@ object Downloader {
         )
     }
 
-    fun fetchInfo(url: String, referer: String? = null): VideoMeta {
+    fun fetchInfo(url: String, referer: String? = null, playlistItem: Int? = null): VideoMeta {
         val request = YoutubeDLRequest(url).apply {
             addOption("--no-playlist")
-            addOption("--playlist-items", "1")
+            addOption("--playlist-items", (playlistItem ?: 1).toString())
             if (referer != null) addOption("--referer", referer)
         }
         val info = YoutubeDL.getInstance().getInfo(request)
@@ -106,6 +106,8 @@ object Downloader {
         workDir: File,
         processId: String,
         referer: String?,
+        /** Which video of a page to take (1-based); the first when null. */
+        playlistItem: Int?,
         onProgress: (percent: Float, etaSec: Long, line: String) -> Unit,
     ): Uri {
         workDir.mkdirs()
@@ -113,8 +115,8 @@ object Downloader {
             // A video picked from a page: its host often refuses requests without the page.
             if (referer != null) addOption("--referer", referer)
             addOption("--no-playlist")
-            // A page with several embedded videos counts as a playlist: take only the first.
-            addOption("--playlist-items", "1")
+            // A page with several embedded videos counts as a playlist: take only the one picked.
+            addOption("--playlist-items", (playlistItem ?: 1).toString())
             addOption("--no-mtime")
             addOption("--continue")
             if (quality.isAudio) {
