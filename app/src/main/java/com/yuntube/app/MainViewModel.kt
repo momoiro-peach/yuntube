@@ -23,7 +23,20 @@ data class UiState(
     val infoError: String? = null,
     /** Set by a share from another app: start the download as soon as the engine is ready. */
     val autoStart: Boolean = false,
-)
+    /** Videos found on a web page link; the user picks one ([selected]). Empty for a single video. */
+    val pageVideos: List<PageVideo> = emptyList(),
+    val selected: Int = -1,
+    /** The video URL [info] describes (the link itself, or the picked page video). */
+    val infoTarget: String? = null,
+) {
+    val selectedVideo: PageVideo? get() = pageVideos.getOrNull(selected)
+
+    /** What will actually be downloaded. */
+    val target: String get() = selectedVideo?.url ?: url
+
+    /** A page with several videos and none picked yet. */
+    val needsPick: Boolean get() = pageVideos.isNotEmpty() && selectedVideo == null
+}
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -60,7 +73,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 autoMp3 -> savedVideoQuality.also { autoMp3 = false }
                 else -> it.quality
             }
-            it.copy(url = url, quality = quality, info = null, infoUrl = null, infoError = null, loadingInfo = false)
+            it.copy(
+                url = url, quality = quality, info = null, infoUrl = null, infoError = null, loadingInfo = false,
+                pageVideos = emptyList(), selected = -1, infoTarget = null,
+            )
         }
         maybeFetchInfo(debounce = true)
     }
@@ -71,7 +87,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(quality = q) }
     }
 
-    /** Loads title/thumbnail for a valid link, so there is no separate "get info" step. */
+    /**
+     * Looks at a valid link as soon as it is entered, so there is no separate "get info" step:
+     * one video shows its preview; a page with several videos shows them as a list.
+     */
     private fun maybeFetchInfo(debounce: Boolean) {
         infoJob?.cancel()
         val s = _ui.value
@@ -81,14 +100,50 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         infoJob = viewModelScope.launch {
             if (debounce) delay(400) // typing: wait until the link is complete
             _ui.update { it.copy(loadingInfo = true, infoError = null) }
-            val result = withContext(Dispatchers.IO) { runCatching { Downloader.fetchInfo(url) } }
+            val result = withContext(Dispatchers.IO) { runCatching { PageProbe.probe(url) } }
+            if (_ui.value.url != url) return@launch
+            when (val found = result.getOrNull()) {
+                is ProbeResult.Single -> _ui.update {
+                    it.copy(loadingInfo = false, info = found.meta, infoTarget = url, infoUrl = url)
+                }
+                is ProbeResult.Page -> {
+                    _ui.update { it.copy(loadingInfo = false, infoUrl = url, pageVideos = found.videos) }
+                    // Nothing to choose between: take the only one.
+                    if (found.videos.size == 1) selectVideo(0)
+                }
+                null -> _ui.update {
+                    it.copy(loadingInfo = false, infoUrl = url, infoError = ErrorText.from(result.exceptionOrNull()!!))
+                }
+            }
+        }
+    }
+
+    /** Picks a video from the page list; its full info (formats, length) loads in the background. */
+    fun selectVideo(index: Int) {
+        val video = _ui.value.pageVideos.getOrNull(index) ?: return
+        if (_ui.value.selected == index && _ui.value.infoTarget == video.url) return
+        val page = _ui.value.url
+        // Show what the page told us right away; replaced by yt-dlp's details when they arrive.
+        _ui.update {
+            it.copy(
+                selected = index,
+                infoTarget = video.url,
+                info = VideoMeta(video.title, video.thumbnail, video.durationSec, null, null),
+            )
+        }
+        infoJob?.cancel()
+        infoJob = viewModelScope.launch {
+            val meta = withContext(Dispatchers.IO) {
+                runCatching { Downloader.fetchInfo(video.url, referer = page) }.getOrNull()
+            } ?: return@launch
             _ui.update {
-                if (it.url != url) it
+                if (it.url != page || it.infoTarget != video.url) it
                 else it.copy(
-                    loadingInfo = false,
-                    info = result.getOrNull(),
-                    infoUrl = url,
-                    infoError = result.exceptionOrNull()?.let(ErrorText::from),
+                    info = meta.copy(
+                        // Generic titles ("videoplayback") are worse than the page's own.
+                        title = video.title.takeIf { meta.title == "제목 없음" } ?: meta.title,
+                        thumbnail = meta.thumbnail ?: video.thumbnail,
+                    ),
                 )
             }
         }
@@ -101,6 +156,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             DownloadManager.showError("영상 페이지 링크(https://…)를 입력해 주세요")
             return false
         }
+        if (_ui.value.needsPick) {
+            DownloadManager.showError("받을 영상을 목록에서 골라 주세요")
+            return false
+        }
         return true
     }
 
@@ -108,8 +167,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun startDownload(allowMetered: Boolean) {
         if (!validateForDownload()) return
         val s = _ui.value
-        val meta = s.info?.takeIf { s.infoUrl == s.url }
-        DownloadManager.start(getApplication<Application>(), s.url, s.quality, meta?.title, meta?.thumbnail, allowMetered)
+        val target = s.target
+        val meta = s.info?.takeIf { s.infoTarget == target }
+        val referer = s.url.takeIf { s.selectedVideo != null }
+        DownloadManager.start(
+            getApplication<Application>(), target, s.quality, meta?.title, meta?.thumbnail, allowMetered, referer,
+        )
     }
 
     fun cancelDownload() = DownloadManager.cancel()
@@ -129,7 +192,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return "이미 다른 파일을 받는 중이에요. 끝난 뒤 다시 공유해 주세요."
         }
         onUrlChange(url)
-        _ui.update { it.copy(autoStart = true) }
+        // YouTube links start right away. Other pages may hold several videos: the user picks.
+        if (UrlCheck.isYouTube(url)) _ui.update { it.copy(autoStart = true) }
         return null
     }
 

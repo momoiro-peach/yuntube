@@ -1,32 +1,18 @@
-# YunTube v0.3.0 spec (autopilot round 3)
+# v0.5.0 spec — videos found on a web page
 
-## Requests
-1. Wi-Fi resume UX: download can wait for Wi-Fi and resume when Wi-Fi connects.
-2. YouTube Music URL → MP3 audio download.
-3. One UI (Samsung) look & feel; avoid unnecessary/annoying UI.
-4. Rename app to YunTube, package com.yuntube.app.
-5. Commit, push, build on GitHub Actions, release.
+## Goal
+1. A general web page link: find the videos on the page, list them, the user picks one and downloads it.
+2. Video sites suggested earlier (Naver TV, Kakao TV, Chzzk VOD, X, Instagram, Vimeo) download directly.
 
 ## Design
-- Network: download starts with `allowMetered` (false unless user chose "지금 받기" on mobile data).
-  Service watches the default network; if the connection is lost or becomes metered while
-  `allowMetered` is false, it stops yt-dlp (partial files kept in cacheDir/dl/<id>) and waits
-  (Wait.WIFI / Wait.NETWORK). When usable again it re-runs yt-dlp, which resumes `.part` files.
-  Waiting notification has "모바일 데이터로 받기" + "취소". Max 10 automatic resumes.
-- Mobile-data dialog: 취소 | 지금 받기 | Wi-Fi에서 받기 (queues until Wi-Fi).
-- MP3: Quality.MP3 (-x --audio-format mp3 --audio-quality 0 --embed-metadata), saved to
-  Music/YunTube via MediaStore.Audio. music.youtube.com links auto-select MP3; selector
-  720p | 1080p | MP3 available for every link.
-- One UI: big centered collapsing title, rounded 26dp cards on light-grey / black background,
-  pill segmented control, bottom tab bar, primary action at the bottom, bottom-anchored dialogs.
-  Video info loads automatically (no separate "get info" button).
-- Rename: applicationId/namespace com.yuntube.app, folders Movies/YunTube, Music/YunTube,
-  APK names YunTube-<ver>-<abi>.apk.
+- `PageProbe.probe(url)`:
+  1. yt-dlp `-J --flat-playlist --no-playlist`. One video → single result (as before). Several entries (generic extractor: <video>, embeds, JSON-LD, og:video) → list.
+  2. If yt-dlp finds nothing (Unsupported URL / no formats): fetch the HTML ourselves and scan `<video>/<source>` src, og:video, direct `.mp4/.webm/.mov/.m4v/.m3u8` links (also JSON-escaped), and iframes of known video hosts. Relative URLs resolved against the page; deduped; max 30.
+- UI: list card "이 페이지에서 찾은 영상 N개". Tap a row to select it; the preview and format cards then apply to it. One entry → selected automatically.
+- Downloads of a page entry pass `--referer <page>` (many hosts refuse media requests without it).
+- Item 2 needs no site-specific code: yt-dlp has extractors for those sites, and v0.4.0 already accepts any link.
 
 ## Assumptions
-- Package change makes YunTube a new app: MoaVideo stays installed separately and its saved
-  list does not carry over (files stay in Movies/MoaVideo). Reversible only by renaming back.
-- GitHub repository name (moavideo) and signing secret names (MOA_*) are kept.
-- Album art is not embedded in MP3 (avoids a post-processing failure point); metadata is.
-- Android 15 caps dataSync foreground services at 6h/day, so very long Wi-Fi waits can time out;
-  the app then shows an error asking to retry.
+- One video at a time (the download service is single-job); multi-select/queue deferred. Reversible.
+- DRM streams stay unsupported (yt-dlp refuses; legal reasons).
+- Instagram / X posts that need login fail with the site's error message; no account login is added.

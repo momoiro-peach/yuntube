@@ -8,6 +8,8 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -140,13 +143,16 @@ fun DownloadScreen(vm: MainViewModel, listState: LazyListState) {
         OneUiPage(header = null, modifier = Modifier.weight(1f), state = listState) {
             if (!ready) item(key = "engine") { EngineCard(engine) }
             item(key = "link") { LinkCard(ui, enabled = !running, onChange = vm::onUrlChange) }
+            if (ui.pageVideos.size > 1) {
+                item(key = "page") { PageVideosCard(ui, enabled = !running, onSelect = vm::selectVideo) }
+            }
             if (ui.info != null || ui.loadingInfo) item(key = "preview") { PreviewCard(ui) }
             item(key = "format") { FormatCard(ui, enabled = !running, onSelect = vm::onQualityChange) }
         }
         Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)) {
             BottomPanel(
                 state = download,
-                canStart = ready && UrlCheck.isSupported(ui.url),
+                canStart = ready && UrlCheck.isSupported(ui.url) && !ui.needsPick,
                 isAudio = ui.quality.isAudio,
                 onStart = ::onDownloadClick,
                 onCancel = vm::cancelDownload,
@@ -230,6 +236,81 @@ private fun LinkCard(ui: UiState, enabled: Boolean, onChange: (String) -> Unit) 
     }
 }
 
+/** The videos found on a web page: tap one to pick it for download. */
+@Composable
+private fun PageVideosCard(ui: UiState, enabled: Boolean, onSelect: (Int) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    RoundCard {
+        Text(
+            "이 페이지에서 찾은 영상 ${ui.pageVideos.size}개",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            if (ui.needsPick) "받을 영상을 골라 주세요" else "다른 영상을 누르면 바꿀 수 있어요",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (ui.needsPick) colors.primary else colors.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(8.dp))
+        ui.pageVideos.forEachIndexed { i, video ->
+            val selected = i == ui.selected
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (selected) colors.primaryContainer else Color.Transparent)
+                    .clickable(enabled = enabled) { onSelect(i) }
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    if (selected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                    contentDescription = if (selected) "선택됨" else null,
+                    tint = if (selected) colors.primary else colors.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(Modifier.width(12.dp))
+                if (video.thumbnail != null) {
+                    AsyncImage(
+                        model = video.thumbnail,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .width(80.dp)
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.surfaceContainerHigh),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        video.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val meta = listOfNotNull(
+                        video.source.takeIf { it.isNotBlank() },
+                        video.durationSec.takeIf { it > 0 }?.let(::formatDuration),
+                    ).joinToString(" · ")
+                    if (meta.isNotEmpty()) {
+                        Text(
+                            meta,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun PreviewCard(ui: UiState) {
     Surface(Modifier.fillMaxWidth(), shape = CardShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -238,7 +319,7 @@ private fun PreviewCard(ui: UiState) {
             Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(14.dp))
-                Text("정보를 불러오는 중…", style = MaterialTheme.typography.bodyMedium)
+                Text("영상을 찾는 중…", style = MaterialTheme.typography.bodyMedium)
             }
             return@Surface
         }

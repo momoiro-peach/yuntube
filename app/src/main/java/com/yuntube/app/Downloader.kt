@@ -9,6 +9,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import org.json.JSONObject
 import java.io.File
 
 data class VideoMeta(
@@ -40,10 +41,29 @@ object Downloader {
 
     fun isMusicUrl(url: String): Boolean = MUSIC_URL.containsMatchIn(url.trim())
 
-    fun fetchInfo(url: String): VideoMeta {
+    /** Video info from yt-dlp's JSON (`-J`) for one video. */
+    fun metaFromJson(json: JSONObject): VideoMeta {
+        val formats = json.optJSONArray("formats")
+        val maxHeight = formats?.let { arr ->
+            (0 until arr.length())
+                .mapNotNull { arr.optJSONObject(it) }
+                .filter { it.optString("vcodec") != "none" }
+                .maxOfOrNull { it.optInt("height", 0) }
+        } ?: json.optInt("height", 0)
+        return VideoMeta(
+            title = json.optString("title").takeIf { it.isNotBlank() && it != "null" } ?: "제목 없음",
+            thumbnail = json.optString("thumbnail").takeIf { it.startsWith("http") },
+            durationSec = json.optDouble("duration", 0.0).toInt(),
+            uploader = json.optString("uploader").takeIf { it.isNotBlank() && it != "null" },
+            maxHeight = maxHeight.takeIf { it > 0 },
+        )
+    }
+
+    fun fetchInfo(url: String, referer: String? = null): VideoMeta {
         val request = YoutubeDLRequest(url).apply {
             addOption("--no-playlist")
             addOption("--playlist-items", "1")
+            if (referer != null) addOption("--referer", referer)
         }
         val info = YoutubeDL.getInstance().getInfo(request)
         val maxHeight = info.formats
@@ -85,10 +105,13 @@ object Downloader {
         quality: Quality,
         workDir: File,
         processId: String,
+        referer: String?,
         onProgress: (percent: Float, etaSec: Long, line: String) -> Unit,
     ): Uri {
         workDir.mkdirs()
         val request = YoutubeDLRequest(url).apply {
+            // A video picked from a page: its host often refuses requests without the page.
+            if (referer != null) addOption("--referer", referer)
             addOption("--no-playlist")
             // A page with several embedded videos counts as a playlist: take only the first.
             addOption("--playlist-items", "1")

@@ -1,4 +1,4 @@
-plugins {
+﻿plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -18,7 +18,7 @@ android {
         minSdk = 30 // Android 11+
         targetSdk = 35
         versionCode = (System.getenv("MOA_VERSION_CODE") ?: "1").toInt()
-        versionName = System.getenv("MOA_VERSION_NAME") ?: "0.4.0"
+        versionName = System.getenv("MOA_VERSION_NAME") ?: "0.5.0"
     }
 
     signingConfigs {
