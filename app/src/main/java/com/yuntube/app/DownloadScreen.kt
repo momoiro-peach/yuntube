@@ -146,7 +146,7 @@ fun DownloadScreen(vm: MainViewModel, listState: LazyListState) {
         Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)) {
             BottomPanel(
                 state = download,
-                canStart = ready && UrlCheck.isYouTube(ui.url),
+                canStart = ready && UrlCheck.isSupported(ui.url),
                 isAudio = ui.quality.isAudio,
                 onStart = ::onDownloadClick,
                 onCancel = vm::cancelDownload,
@@ -194,7 +194,7 @@ private fun LinkCard(ui: UiState, enabled: Boolean, onChange: (String) -> Unit) 
             value = ui.url,
             onValueChange = onChange,
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("유튜브 또는 유튜브 뮤직 링크") },
+            placeholder = { Text("유튜브·유튜브 뮤직 또는 영상 페이지 링크") },
             singleLine = true,
             enabled = enabled,
             shape = RoundedCornerShape(16.dp),
@@ -288,6 +288,8 @@ private fun FormatCard(ui: UiState, enabled: Boolean, onSelect: (Quality) -> Uni
         Text(
             when {
                 ui.quality.isAudio -> "음원만 MP3로 저장해요 · Music/YunTube"
+                ui.quality == Quality.BEST -> (max?.let { "가장 높은 화질(${it}p)로 저장해요" } ?: "가장 높은 화질로 저장해요") +
+                    " · Movies/YunTube"
                 max != null && max < ui.quality.height -> "이 영상은 최대 ${max}p라 ${max}p로 저장돼요 · Movies/YunTube"
                 else -> "Movies/YunTube 폴더에 저장돼요"
             },

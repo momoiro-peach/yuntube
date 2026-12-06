@@ -75,7 +75,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun maybeFetchInfo(debounce: Boolean) {
         infoJob?.cancel()
         val s = _ui.value
-        if (!UrlCheck.isYouTube(s.url) || s.infoUrl == s.url) return
+        if (!UrlCheck.isSupported(s.url) || s.infoUrl == s.url) return
         if (engine.value !is EngineState.Ready) return
         val url = s.url
         infoJob = viewModelScope.launch {
@@ -97,8 +97,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Returns false (and shows why) when the download cannot start. */
     fun validateForDownload(): Boolean {
         if (engine.value !is EngineState.Ready) return false
-        if (!UrlCheck.isYouTube(_ui.value.url)) {
-            DownloadManager.showError("유튜브 링크를 입력해 주세요")
+        if (!UrlCheck.isSupported(_ui.value.url)) {
+            DownloadManager.showError("영상 페이지 링크(https://…)를 입력해 주세요")
             return false
         }
         return true
@@ -124,7 +124,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Text shared from another app. Returns a message to show when it can't be used. */
     fun onShared(text: String): String? {
-        val url = UrlCheck.extract(text) ?: return "유튜브 링크가 아니에요"
+        val url = UrlCheck.extract(text) ?: return "공유한 내용에 링크가 없어요"
         if (download.value is DownloadState.Running) {
             return "이미 다른 파일을 받는 중이에요. 끝난 뒤 다시 공유해 주세요."
         }
@@ -146,11 +146,22 @@ object UrlCheck {
         RegexOption.IGNORE_CASE,
     )
     private val link = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+    private val webLink = Regex("""^https?://[^\s/]+\.[^\s/]+(/\S*)?$""", RegexOption.IGNORE_CASE)
 
     fun isYouTube(url: String): Boolean = pattern.containsMatchIn(url.trim())
 
-    /** Pulls the YouTube link out of shared text such as "Title\nhttps://youtu.be/…?si=…". */
-    fun extract(text: String): String? =
-        link.findAll(text).map { it.value }.firstOrNull(::isYouTube)
-            ?: text.trim().takeIf(::isYouTube)
+    /**
+     * Any web page link may be tried: yt-dlp knows many video sites and also finds plain video
+     * files embedded in other pages. Whether a page really has a video is only known after
+     * fetching its info.
+     */
+    fun isSupported(url: String): Boolean = isYouTube(url) || webLink.matches(url.trim())
+
+    /** Pulls the link out of shared text such as "Title\nhttps://youtu.be/…?si=…" (YouTube first). */
+    fun extract(text: String): String? {
+        val links = link.findAll(text).map { it.value }.toList()
+        return links.firstOrNull(::isYouTube)
+            ?: links.firstOrNull(::isSupported)
+            ?: text.trim().takeIf(::isSupported)
+    }
 }

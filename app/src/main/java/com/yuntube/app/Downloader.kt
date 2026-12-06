@@ -24,6 +24,8 @@ data class VideoMeta(
 enum class Quality(val height: Int, val label: String) {
     P720(720, "720p"),
     P1080(1080, "1080p"),
+    /** Highest resolution the site offers (may be 4K, VP9/AV1). */
+    BEST(Int.MAX_VALUE, "최고"),
     MP3(0, "MP3"),
     ;
 
@@ -39,7 +41,10 @@ object Downloader {
     fun isMusicUrl(url: String): Boolean = MUSIC_URL.containsMatchIn(url.trim())
 
     fun fetchInfo(url: String): VideoMeta {
-        val request = YoutubeDLRequest(url).apply { addOption("--no-playlist") }
+        val request = YoutubeDLRequest(url).apply {
+            addOption("--no-playlist")
+            addOption("--playlist-items", "1")
+        }
         val info = YoutubeDL.getInstance().getInfo(request)
         val maxHeight = info.formats
             ?.filter { it.vcodec != null && it.vcodec != "none" }
@@ -59,6 +64,8 @@ object Downloader {
      * compatibility) merged with the best audio; falls back to progressive/best formats.
      */
     private fun videoSelector(quality: Quality): String {
+        // Highest resolution first, whatever the codec; H.264 only breaks ties.
+        if (quality == Quality.BEST) return "bv*+ba/b"
         val h = quality.height
         return "bv*[height<=$h][vcodec^=avc1]+ba[ext=m4a]/" +
             "bv*[height<=$h][vcodec!^=av01]+ba[ext=m4a]/" +
@@ -83,6 +90,8 @@ object Downloader {
         workDir.mkdirs()
         val request = YoutubeDLRequest(url).apply {
             addOption("--no-playlist")
+            // A page with several embedded videos counts as a playlist: take only the first.
+            addOption("--playlist-items", "1")
             addOption("--no-mtime")
             addOption("--continue")
             if (quality.isAudio) {
@@ -94,7 +103,9 @@ object Downloader {
                 addOption("-o", "${workDir.absolutePath}/%(title).100B.%(ext)s")
             } else {
                 addOption("-f", videoSelector(quality))
-                addOption("--merge-output-format", "mp4")
+                if (quality == Quality.BEST) addOption("-S", "res,fps,vcodec:h264,acodec:aac")
+                // MKV only when the streams cannot go into MP4.
+                addOption("--merge-output-format", "mp4/mkv")
                 addOption("-o", "${workDir.absolutePath}/%(title).100B [${quality.label}].%(ext)s")
             }
         }

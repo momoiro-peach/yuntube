@@ -18,7 +18,7 @@ android {
         minSdk = 30 // Android 11+
         targetSdk = 35
         versionCode = (System.getenv("MOA_VERSION_CODE") ?: "1").toInt()
-        versionName = System.getenv("MOA_VERSION_NAME") ?: "0.3.2"
+        versionName = System.getenv("MOA_VERSION_NAME") ?: "0.4.0"
     }
 
     signingConfigs {

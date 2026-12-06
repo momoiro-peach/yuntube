@@ -570,6 +570,9 @@ object ErrorText {
             msg.contains("Private video", true) -> "비공개 영상이라 받을 수 없어요"
             msg.contains("Sign in to confirm your age", true) -> "연령 제한 영상이라 받을 수 없어요"
             msg.contains("Video unavailable", true) -> "영상을 찾을 수 없어요"
+            msg.contains("DRM", false) -> "DRM으로 보호된 영상이라 받을 수 없어요"
+            msg.contains("Unsupported URL", true) || msg.contains("No video formats found", true) ->
+                "이 페이지에서 받을 수 있는 영상을 찾지 못했어요"
             msg.contains("Unable to resolve host", true) ||
                 msg.contains("Failed to resolve", true) -> "인터넷 연결을 확인해 주세요"
             msg.isBlank() -> "알 수 없는 오류가 발생했어요"
