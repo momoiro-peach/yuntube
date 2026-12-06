@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -240,9 +242,13 @@ class DialogAction(val label: String, val color: Color? = null, val onClick: () 
 /** One UI dialog: anchored near the bottom (within thumb reach), text buttons split by dividers. */
 @Composable
 fun OneDialog(title: String, message: String?, actions: List<DialogAction>, onDismiss: () -> Unit) {
-    // decorFitsSystemWindows = false: the dialog window then receives the system bar insets, so
-    // systemBarsPadding() can keep the card above the navigation bar (otherwise the inset reads 0
-    // and the card is drawn underneath the buttons).
+    // The dialog's own window does not reliably report the navigation bar (on Samsung phones it
+    // read 0 and the card sat under the buttons). Measure the bars in the activity's window,
+    // which is edge-to-edge and does get them, and keep at least a 3-button bar's height free.
+    val density = LocalDensity.current
+    val navBottom = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
+    val statusTop = with(density) { WindowInsets.statusBars.getTop(density).toDp() }
+    val bottomGap = maxOf(navBottom, 48.dp) + 16.dp
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -251,8 +257,7 @@ fun OneDialog(title: String, message: String?, actions: List<DialogAction>, onDi
             Modifier
                 .fillMaxSize()
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
-                .systemBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 16.dp),
+                .padding(start = 12.dp, end = 12.dp, top = statusTop + 16.dp, bottom = bottomGap),
             contentAlignment = Alignment.BottomCenter,
         ) {
             Surface(
