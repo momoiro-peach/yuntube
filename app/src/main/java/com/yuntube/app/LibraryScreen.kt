@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.HorizontalDivider
@@ -117,17 +118,14 @@ fun LibraryScreen(items: List<HistoryItem>, listState: LazyListState, onRemove: 
 
     val videos = items.count { !it.isAudio }
     val audios = items.size - videos
-    val subtitle = if (items.isEmpty()) {
-        "받은 영상과 음원이 여기에 모여요"
-    } else {
-        listOfNotNull(
-            videos.takeIf { it > 0 }?.let { "영상 ${it}개" },
-            audios.takeIf { it > 0 }?.let { "음원 ${it}개" },
-        ).joinToString(" · ")
-    }
+    val header = listOfNotNull(
+        "보관함",
+        videos.takeIf { it > 0 }?.let { "영상 ${it}개" },
+        audios.takeIf { it > 0 }?.let { "음원 ${it}개" },
+    ).joinToString(" · ")
     val dateFormat = remember { SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.KOREA) }
 
-    OneUiPage(title = "보관함", subtitle = subtitle, spacing = 0.dp, state = listState) {
+    OneUiPage(header = header, spacing = 0.dp, state = listState) {
         if (items.isEmpty()) {
             item(key = "empty") {
                 RoundCard {
@@ -233,6 +231,14 @@ private fun HistoryRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                IconButton(onClick = onClick) {
+                    Icon(
+                        Icons.Filled.PlayCircle,
+                        contentDescription = if (item.isAudio) "재생" else "영상 재생",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
                 IconButton(onClick = onDelete) {
                     Icon(Icons.Outlined.Delete, contentDescription = "삭제", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -247,12 +253,27 @@ private fun HistoryRow(
     }
 }
 
+/**
+ * Plays a saved file in a video (or music) player app. With more than one player installed the
+ * system chooser is always shown, even if the user once picked a default player.
+ */
 fun openMedia(context: Context, uri: Uri, audio: Boolean) {
     val intent = Intent(Intent.ACTION_VIEW).apply {
         setDataAndType(uri, if (audio) "audio/*" else "video/*")
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    runCatching { context.startActivity(intent) }.onFailure {
+    val players = context.packageManager.queryIntentActivities(intent, 0).size
+    if (players == 0) {
+        Toast.makeText(context, "재생할 수 있는 앱이 없어요", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val launch = if (players > 1) {
+        // createChooser carries the read grant over to the app the user picks.
+        Intent.createChooser(intent, if (audio) "음원 재생할 앱" else "영상 재생할 앱")
+    } else {
+        intent
+    }
+    runCatching { context.startActivity(launch) }.onFailure {
         Toast.makeText(context, "파일을 열 수 없어요. 지워졌을 수 있어요.", Toast.LENGTH_SHORT).show()
     }
 }

@@ -73,6 +73,8 @@ private fun MainScreen(vm: MainViewModel) {
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        // One app bar for every tab: it stays put while switching tabs.
+        topBar = { YunAppBar() },
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.background, tonalElevation = 0.dp) {
                 BottomTab("다운로드", Icons.Filled.Download, Icons.Outlined.Download, tab == 0) { tab = 0 }

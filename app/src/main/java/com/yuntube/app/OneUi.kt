@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -114,75 +115,46 @@ fun RoundCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.()
     }
 }
 
-/**
- * One UI page: a large centred title in the top third of the screen (easy to read), content
- * below it (easy to reach), and a compact title bar once the big title has scrolled away.
- */
+/** The app bar every tab shares: a small "YunTube" title at the top left. */
+@Composable
+fun YunAppBar() {
+    Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.background) {
+        Text(
+            "YunTube",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .statusBarsPadding()
+                .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 12.dp),
+        )
+    }
+}
+
+/** A tab's scrolling content under the shared app bar, with an optional small section label. */
 @Composable
 fun OneUiPage(
-    title: String,
-    subtitle: String?,
+    header: String?,
     modifier: Modifier = Modifier,
     spacing: Dp = 12.dp,
     state: LazyListState = rememberLazyListState(),
-    /** Small title at the top left instead of the large centred header (for the app name). */
-    compactTitle: Boolean = false,
     content: LazyListScope.() -> Unit,
 ) {
-    val threshold = with(LocalDensity.current) { 120.dp.toPx() }
-    val collapsed by remember(compactTitle) {
-        derivedStateOf {
-            !compactTitle && (state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > threshold)
+    LazyColumn(
+        modifier.fillMaxSize(),
+        state = state,
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(spacing),
+    ) {
+        if (header != null) item(key = "header") {
+            Text(
+                header,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 8.dp),
+            )
         }
-    }
-    Box(modifier.fillMaxSize()) {
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            state = state,
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(spacing),
-        ) {
-            if (compactTitle) item(key = "header") {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 12.dp, top = 14.dp, bottom = 4.dp),
-                )
-            } else item(key = "header") {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .fillParentMaxHeight(0.3f)
-                        .padding(horizontal = 24.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(title, fontSize = 34.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-                    if (subtitle != null) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            subtitle,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                }
-            }
-            content()
-        }
-        AnimatedVisibility(visible = collapsed, enter = fadeIn(), exit = fadeOut()) {
-            Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.background) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
-                )
-            }
-        }
+        content()
     }
 }
 

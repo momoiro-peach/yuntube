@@ -137,7 +137,7 @@ fun DownloadScreen(vm: MainViewModel, listState: LazyListState) {
 
     val running = download is DownloadState.Running
     Column(Modifier.fillMaxSize()) {
-        OneUiPage(title = "YunTube", subtitle = null, modifier = Modifier.weight(1f), state = listState, compactTitle = true) {
+        OneUiPage(header = null, modifier = Modifier.weight(1f), state = listState) {
             if (!ready) item(key = "engine") { EngineCard(engine) }
             item(key = "link") { LinkCard(ui, enabled = !running, onChange = vm::onUrlChange) }
             if (ui.info != null || ui.loadingInfo) item(key = "preview") { PreviewCard(ui) }
